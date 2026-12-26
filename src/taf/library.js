@@ -1,6 +1,7 @@
 // Finding games on disk, saving progress, and the menu that ties them together.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { fits, help, resizeNotice } from './guide.js';
 import { createPlayer } from './player.js';
 
 const WANTED = /^(resource\.(map|\d{3})|(view|pic|script|text|sound|vocab|font|cursor|patch)\.\d{3})$/i;
@@ -51,7 +52,7 @@ export function fileStorage(dir) {
 /** A TAF app: choose a game, play it, come back. With a single game it starts straight away. */
 export function createLibrary({ games, saves = 'saves' }) {
   return async function library(ui) {
-    let index = 0, message = '';
+    let index = 0, message = '', guide = false;
     const play = async game => {
       try {
         const result = await ui.push(createPlayer({
@@ -66,6 +67,22 @@ export function createLibrary({ games, saves = 'saves' }) {
     if (games.length === 1) { message = await play(games[0]); if (!message) return; }
     for (;;) {
       const { screen: s } = ui, bg = 1, room = Math.max(1, s.rows - 8);
+      if (!fits(s)) {
+        resizeNotice(s, true);
+        ui.flush();
+        const key = await ui.key();
+        if (key.name === 'escape' || key.ch?.toLowerCase() === 'q') return;
+        continue;
+      }
+      if (guide) {
+        s.clear();
+        s.hideCursor();
+        help.forEach((line, i) => s.center(1 + i, line, { fg: i === 0 ? 14 : i === help.length - 1 ? 11 : 15 }));
+        ui.flush();
+        const key = await ui.key();
+        if (['escape', 'f1', 'enter'].includes(key.name) || key.ch === '?') guide = false;
+        continue;
+      }
       const w = Math.min(64, s.cols - 2), x = s.cols - w >> 1, top = Math.max(0, Math.min(index - room + 1, games.length - room));
       s.clear({ bg: 0 });
       s.hideCursor();
@@ -75,10 +92,13 @@ export function createLibrary({ games, saves = 'saves' }) {
         const on = top + i === index;
         s.put(x + 2, 3 + i, ` ${g.name}`.padEnd(w - 4).slice(0, w - 4), { fg: on ? 0 : 15, bg: on ? 7 : bg });
       });
-      s.center(s.rows - 2, (message || 'Enter play    F11 pointer    F12 leave a game    Q quit').slice(0, s.cols - 2), { fg: message ? 12 : 8, bg: 0 });
+      if (message) s.center(s.rows - 3, message.slice(0, s.cols - 2), { fg: 12, bg: 0 });
+      const hint = !games.length ? '? Help    Q quit' : 'Arrows select   Enter play   ? Help   Q quit';
+      s.center(s.rows - 2, hint.length + 2 <= s.cols ? hint : 'Enter play   ? Help   Q quit', { fg: 11, bg: 0 });
       ui.flush();
       const key = await ui.key();
       if (key.name === 'escape' || key.ch?.toLowerCase() === 'q') return;
+      if (key.name === 'f1' || key.ch === '?') guide = true;
       if (key.name === 'up') index = Math.max(0, index - 1);
       if (key.name === 'down') index = Math.min(games.length - 1, index + 1);
       if (key.name === 'enter' && games[index]) message = await play(games[index]);

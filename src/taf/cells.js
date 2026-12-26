@@ -114,8 +114,8 @@ export class CellRenderer {
   }
 
   /** exact: classic terminals, with 16 colors and CP437. blocks: one of BLOCKS. */
-  draw(screen, frame, { exact = false, blocks = 'half', glyphs: names = {} } = {}) {
-    const at = layout(screen.cols, screen.rows), { bare, shift } = frame, shape = SHAPES[exact ? 'half' : blocks] ?? SHAPES.half;
+  draw(screen, frame, { exact = false, blocks = 'half', glyphs: names = {}, footer = false } = {}) {
+    const at = layout(screen.cols, screen.rows - Number(footer === true)), { bare, shift } = frame, shape = SHAPES[exact ? 'half' : blocks] ?? SHAPES.half;
     const { down } = shape;
     this.#resize(at.w, at.h, down, [at.w, at.h, exact, shape.chars.length, shape.masks.length].join());
     const { xs, ys } = this;

@@ -1,6 +1,6 @@
 # taf-sci
 
-An interpreter for SCI0 adventure games (Sierra's 16-color, type-a-command era) that runs as a [TAF](https://github.com/lowtolerance/TAF) application. Each cell gets the two colors and the block character that best match its pixels, so edges stay sharp, and the game's text is printed as real characters. 80x25 is enough to play. A bigger window shows more detail. Terminals with Sixel graphics can show the original pixels.
+An interpreter for SCI0 adventure games (Sierra's 16-color, type-a-command era) that runs as a [TAF](https://github.com/lowtolerance/TAF) application. Each cell gets the two colors and the block character that best match its pixels, so edges stay sharp, and the game's text is printed as real characters. The cell player opens at 40×15. Use 80×25 or larger for game text and finer detail. Terminals with Sixel graphics can show the original pixels.
 
 ## Play
 
@@ -24,6 +24,10 @@ To play a game you own, put its files (`resource.map`, `resource.001` and so on)
 
 ## Keys
 
+At the game picker, press ? or F1 for the keyboard guide. Escape or Enter returns to the highlighted title. One installed title starts directly. During play the game retains F1, Escape and typed commands. The last cell row identifies typing or pointer mode and the controls for switching and leaving. Save within the game before leaving.
+
+Cell play pauses below 40 columns or 15 rows. Restore the terminal to resume with the same input mode. F12 and Ctrl+X still leave. The minimum fits the controls. Games with long lines can need more space.
+
 | Key | Action |
 | --- | --- |
 | Arrows, Home, End, PgUp, PgDn | Walk. Tap once to start and again to stop. Do not hold the key |
@@ -32,6 +36,8 @@ To play a game you own, put its files (`resource.map`, `resource.001` and so on)
 | F11 or Ctrl+O | Pointer on or off, for games that need a mouse. Arrows move it, Enter clicks, `/` right-clicks |
 | Ctrl+B | Switch between half, quadrant and sextant blocks |
 | F12 or Ctrl+X | Leave the game |
+
+The optional Sixel output uses the full graphics area. If the line is busy the player retries later. When even the smallest encoded frame exceeds 60,000 bytes it switches to cells for that visit.
 
 ## What works
 
