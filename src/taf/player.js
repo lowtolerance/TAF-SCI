@@ -1,6 +1,7 @@
 // The TAF application: play one game in a session.
 import { Engine } from '../sci/engine.js';
 import { W, H } from '../sci/surface.js';
+import { createFollower } from './audio.js';
 import { BLOCKS, CellRenderer, layout } from './cells.js';
 
 const KEYS = {
@@ -18,13 +19,14 @@ const STEP = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], home: [-
 /**
  * files: Map of lower-case name -> bytes. storage keeps saved games (see fileStorage).
  * Services a host may grant: graphics ({present(map)} for real pixels), colors (16 for classic
- * terminals), blocks (half, quadrant or sextant: the finest characters the client can show).
+ * terminals), blocks (half, quadrant or sextant: the finest characters the client can show),
+ * audio (TAF's audio service, over a bank from sciBank). song(number) names a song in that bank.
  * Returns when the player leaves or the game ends.
  */
-export function createPlayer({ files, storage, glyphs, clock, fps = 20 }) {
+export function createPlayer({ files, storage, glyphs, clock, song, fps = 20 }) {
   return async function player(ui) {
     const engine = new Engine(files, { storage, ...(clock && { clock }) }), cells = new CellRenderer();
-    const { graphics, colors } = ui.services, now = () => performance.now();
+    const { graphics, colors, audio } = ui.services, music = audio && createFollower(audio, song), now = () => performance.now();
     let blocks = BLOCKS.includes(ui.services.blocks) ? ui.services.blocks : 'half';
     const pointer = { on: false, x: 160, y: 100 };
     let shown = -1, force = true, next = 0, failure = null;
@@ -54,9 +56,10 @@ export function createPlayer({ files, storage, glyphs, clock, fps = 20 }) {
       return out;
     }
 
-    for (;;) {
+    try { for (;;) {
       let wait;
       try { wait = engine.run(); } catch (error) { failure = error; }
+      if (!failure) music?.follow(engine.songs);
       if (failure) return { reason: 'error', error: failure, title: engine.title };
       if (wait === null) return { reason: 'quit', title: engine.title };
       const t = now();
@@ -86,6 +89,6 @@ export function createPlayer({ files, storage, glyphs, clock, fps = 20 }) {
       }
       const code = gameKey(key);
       if (code) engine.key(code, key.ctrl ? 4 : 0);
-    }
+    } } finally { music?.stop(); }
   };
 }

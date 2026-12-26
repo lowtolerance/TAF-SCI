@@ -9,11 +9,12 @@
   "exports": { ".": "./src/index.js", "./engine": "./src/sci/engine.js" },
   "scripts": {
     "start": "node src/cli.js",
-    "web": "taf dev src/app.js --no-watch",
+    "web": "taf dev src/app.js --no-watch --audio",
     "get-games": "node scripts/get-games.js",
     "test": "node --test"
   },
   "dependencies": {
-    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#784fff1aff632326fe371cade26f71d204c48385"
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#54686713a54d7833d997b433d08b05855052f336",
+    "@lowtolerance/taf-audio": "file:vendor/lowtolerance-taf-audio-0.2.0.tgz"
   }
 }
