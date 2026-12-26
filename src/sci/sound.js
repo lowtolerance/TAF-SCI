@@ -1,12 +1,14 @@
-// SCI0 sounds, without the sound. Games wait for music to end or to reach a cue, so
-// every song is played on time in silence. Hosts with audio can listen to onEvent.
+// SCI0 songs, as the interpreter sees them. Games wait for music to end or to reach a cue, so
+// every song keeps time here whether or not anyone can hear it. A host with audio follows `top`.
+export const FADE = 120; // ticks
+
 export class Songs {
   songs = new Map(); // object address -> song
   enabled = 1;
   volume = 15;
   paused = false;
   last = 0;
-  onEvent = null;
+  #turns = 0;
 
   constructor(vm, resources) { this.vm = vm; this.resources = resources; }
 
@@ -20,7 +22,7 @@ export class Songs {
   play(obj, now) {
     if (!this.songs.has(obj)) this.start(obj);
     const song = this.songs.get(obj);
-    Object.assign(song, { playing: true, at: 33, loopAt: 33, wait: 0, status: 0, order: now, fade: 0, priority: this.vm.get(obj, 'priority'), loops: this.vm.gets(obj, 'loop') });
+    Object.assign(song, { playing: true, turn: ++this.#turns, at: 33, loopAt: 33, wait: 0, status: 0, order: now, fade: 0, priority: this.vm.get(obj, 'priority'), loops: this.vm.gets(obj, 'loop') });
     this.vm.set(obj, 'state', 2);
     this.vm.set(obj, 'signal', 0);
     if (!song.data || song.data.length < 34) this.finish(song); else this.#delta(song);
@@ -49,7 +51,6 @@ export class Songs {
     if (status === 0xcf) { // channel 15 carries cues and the loop point
       if (a === 127) song.loopAt = song.at; else this.vm.set(song.obj, 'signal', a);
     } else if (status === 0xbf && a === 0x60) this.vm.set(song.obj, 'signal', this.vm.get(song.obj, 'signal') + b);
-    else this.onEvent?.(status, a, b);
     this.#delta(song);
   }
   #end(song) {
@@ -60,13 +61,19 @@ export class Songs {
     } else this.finish(song);
   }
 
+  /** The song that is heard: the most important one playing, and the latest of equals. */
+  get top() {
+    return this.paused ? null : [...this.songs.values()].filter(s => s.playing).sort((a, b) => b.priority - a.priority || b.order - a.order || b.turn - a.turn)[0] ?? null;
+  }
+  gain(song) { return this.enabled ? this.volume / 15 * (song.fade > 0 ? song.fade / FADE : 1) : 0; }
+
   /** Advance to now (in 1/60 s). Only the most important song moves, as on one sound card. */
   tick(now) {
     const passed = Math.min(600, now - this.last);
     this.last = now;
     if (this.paused || passed <= 0) return;
     for (const [obj] of this.songs) if (!this.vm.isObject(obj)) this.songs.delete(obj);
-    const song = [...this.songs.values()].filter(s => s.playing).sort((a, b) => b.priority - a.priority || b.order - a.order)[0];
+    const song = this.top;
     if (!song) return;
     if (song.fade && (song.fade -= passed) <= 0) return this.finish(song);
     song.wait -= passed;

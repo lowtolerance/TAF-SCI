@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { createPlayer } from './player.js';
+import { sciBank, songId } from './audio.js';
 
 const WANTED = /^(resource\.(map|\d{3})|(view|pic|script|text|sound|vocab|font|cursor|patch)\.\d{3})$/i;
 
@@ -48,6 +49,11 @@ export function fileStorage(dir) {
   };
 }
 
+/** Every song of every game that createLibrary was given, for the host's audio engine. */
+export function libraryBank(games) {
+  return sciBank(games.map(g => { try { return readGame(g.dir); } catch { return new Map(); } }));
+}
+
 /** A TAF app: choose a game, play it, come back. With a single game it starts straight away. */
 export function createLibrary({ games, saves = 'saves' }) {
   return async function library(ui) {
@@ -55,7 +61,7 @@ export function createLibrary({ games, saves = 'saves' }) {
     const play = async game => {
       try {
         const result = await ui.push(createPlayer({
-          files: readGame(game.dir), glyphs: game.glyphs, storage: fileStorage(join(resolve(saves), basename(game.dir).replace(/[^\w-]/g, '_'))),
+          files: readGame(game.dir), glyphs: game.glyphs, song: number => songId(number, games.indexOf(game)), storage: fileStorage(join(resolve(saves), basename(game.dir).replace(/[^\w-]/g, '_'))),
         }), ui.services);
         return result.reason === 'error' ? `${game.name} stopped: ${result.error.message}` : '';
       } catch (error) {

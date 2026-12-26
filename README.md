@@ -9,8 +9,8 @@ You need Node.js 22.5 or newer, and git.
 ```sh
 npm install
 npm run get-games     # fetches Betrayed Alliance: Book 1, a free fan-made game
-npm start             # in this terminal
-npm run web           # in the browser, at http://127.0.0.1:3000
+npm start             # in this terminal, with music
+npm run web           # in the browser, at http://127.0.0.1:3000. Press Sound for music
 ```
 
 To play a game you own, put its files (`resource.map`, `resource.001` and so on) in a folder under `games/`, or name a folder: `npm start -- /path/to/game`.
@@ -21,6 +21,7 @@ To play a game you own, put its files (`resource.map`, `resource.001` and so on)
 | `--blocks half`, `quadrant` or `sextant` | How finely to draw. `quadrant` is the default. `sextant` is sharpest, but needs a font with Unicode 13 block characters |
 | `--ega` | For classic ANSI clients: 16 colors, CP437 blocks and `▒` shading |
 | `--saves <dir>` | Where saved games go (default `saves`) |
+| `--no-sound` | Play in silence |
 
 ## Keys
 
@@ -44,7 +45,8 @@ Not tested, for want of a game that may be shared: **any of Sierra's own games**
 
 Known limits:
 
-- No sound. Songs are timed in silence so that scenes waiting on music still move on.
+- Music plays on an emulated AdLib card, with the instruments in the game's own `patch.003`. A game without one is silent. Scenes that wait on music keep time either way. There is no PC speaker, MT-32 or digitized sound.
+- In a terminal, sound needs PipeWire, PulseAudio, ALSA, SoX or FFplay. Windows needs nothing extra, but sound there has not been tried yet. TAF's audio engine is kept in `vendor/` until it is published.
 - SCI0 only. SCI01, SCI1 and later (256-color or point-and-click) games are refused with a message. The very earliest SCI0 interpreters may misbehave.
 - Textured brush strokes use this interpreter's own speckle, so foliage has the right density but not Sierra's exact dots.
 - `DoAvoider` and `SetJump` are approximations.
@@ -61,12 +63,13 @@ const { reason, error } = await ui.push(player)   // 'quit', 'left' or 'error'
 
 - Each player has its own 64 KB machine and yields whenever its game waits, so many can share one process.
 - `storage` is any `{ list(), read(name), write(name, text) }`. Give each caller their own.
+- For music, grant `services.audio` from TAF's audio engine over `sciBank([files])`.
 - A host can grant `services.blocks` (`half`, `quadrant` or `sextant`), `services.colors = 16` for classic terminals, or `services.graphics` from `sixelOutput(session, transport)` for real pixels.
 - `taf-sci/engine` is the interpreter alone. It uses no Node or TAF APIs, so it can also run in a browser page.
 - A game folder may hold a `taf-sci.json` with a display `name` and `glyphs`, a map for fonts that draw one letter in place of another.
 
 ## Layout
 
-`src/sci` is the interpreter: `vm` (heap, objects, bytecode), `kernel`, `ui` (windows, controls, menus), `parser`, `art` (views, fonts, vector pictures), `sound`, `engine`. `src/taf` is the display: `cells`, `sixel`, `player`, `library`.
+`src/sci` is the interpreter: `vm` (heap, objects, bytecode), `kernel`, `ui` (windows, controls, menus), `parser`, `art` (views, fonts, vector pictures), `sound`, `engine`. `src/taf` is the display: `cells`, `sixel`, `audio`, `player`, `library`.
 
 Written from public format documentation and by observing freely available games. It contains no code from ScummVM, FreeSCI or SCI Companion, and no game data. MIT licensed.
