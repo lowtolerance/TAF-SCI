@@ -7,6 +7,10 @@ import { BLOCKS, createLibrary, findGames, sixelOutput } from './index.js';
 
 const usage = `Usage: taf-sci [folder]
 
+  Cells need 40x15. Try 80x25 or larger.
+  ? or F1 in the picker opens help.
+  F11 or Ctrl+O switches pointer mode. F12 or Ctrl+X leaves.
+
   folder          a game, or a folder of games (default: games)
   --saves <dir>   where to keep saved games (default: saves)
   --sixel         draw real pixels (needs a terminal with Sixel graphics)

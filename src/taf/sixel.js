@@ -38,16 +38,18 @@ export function encodeSixel(map, scale = 2) {
  * still busy with the last one, so a slow caller sees fewer frames instead of a growing queue.
  */
 export function sixelOutput(session, transport, { scale = 2 } = {}) {
-  let busy = false;
+  let busy = false, status = 'ready';
   const write = transport.write;
   transport.write = function (bytes) { const ok = write.call(this, bytes); if (ok === false) busy = true; return ok; };
   transport.on('drain', () => { busy = false; });
   return {
+    get status() { return status; },
     present(map) {
-      if (busy || session.closed) return false;
+      if (busy || session.closed) { status = session.closed ? 'closed' : 'busy'; return false; }
       let bytes;
       for (let s = scale; s >= 1; s--) { bytes = Buffer.from('\x1b[H' + encodeSixel(map, s), 'latin1'); if (bytes.length <= 60000) break; }
-      if (bytes.length > 60000) return false;
+      if (bytes.length > 60000) { status = 'oversize'; return false; }
+      status = 'ready';
       session.control(bytes);
       return true;
     },
