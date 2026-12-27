@@ -73,3 +73,11 @@ packed using `npm pack --ignore-scripts` from that directory. It includes
 the MIT license, copyright 2026 lowtolerance. The private package ships
 separately from TAF core. SHA-256 digest
 `38b2ae38d26177bf87010a135149579c5e7c0f497713c1fdb1aaee9c9a2ec682`.
+
+## SCI01, SCI1 and SCI1.1
+
+The interpreter merges the independent deltas of a compatible device track before clocking its cues. Sound resources and mapped digital clips have separate namespaces and playback handles. A missing instrument patch can silence FM playback while messages, digital effects and script timing remain available. Embedded FE sample tracks, SysEx, CD tracks and some device-specific sound controls are unsupported.
+
+`DoAudio` accepts a sound number or a module, noun, verb, condition and sequence. A local resource, loose clip or an internal map pointing to RESOURCE.AUD or RESOURCE.SFX supplies the bytes. Supported data includes mono PCM WAV and Sierra SOL samples with 8-bit and 16-bit PCM or differential compression. The runtime can obtain a duration without materializing the sample. `DoSync` advances separate time and cue records. `DoAudio` position and completion follow the game clock even when playback is silent.
+
+Decoded AGI and SCI digital samples share an 8 MiB budget within the TAF bank. Larger sets of speech can therefore be silent after the bank fills. The browser file picker also limits the combined input to 64 MiB. The SCI1.1 demonstration generates its own water noise. Enable sound and move the boat to try it. `test/media.test.js` exercises the digital path, including a simulated audio backend.

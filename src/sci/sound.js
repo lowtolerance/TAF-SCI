@@ -1,3 +1,4 @@
+import { songData } from './tracks.js';
 // SCI0 songs, as the interpreter sees them. Games wait for music to end or to reach a cue, so
 // every song keeps time here whether or not anyone can hear it. A host with audio follows `top`.
 export const FADE = 120; // ticks
@@ -14,7 +15,7 @@ export class Songs {
   constructor(vm, resources) { this.vm = vm; this.resources = resources; }
 
   start(obj) {
-    const number = this.vm.get(obj, 'number'), data = this.resources.get('sound', number);
+    const number = this.vm.get(obj, 'number'), data = songData(this.resources, number);
     this.vm.set(obj, 'handle', obj);
     this.vm.set(obj, 'state', 1);
     this.vm.set(obj, 'signal', 0);
@@ -74,12 +75,12 @@ export class Songs {
     if (this.paused) return null;
     let best = null;
     for (const song of this.songs.values()) {
-      if (song.playing && (!best || song.priority > best.priority ||
+      if (song.playing && !song.paused && (!best || song.priority > best.priority ||
           (song.priority === best.priority && song.turn > best.turn))) best = song;
     }
     return best;
   }
-  gain(song) { return this.enabled ? this.volume / 15 * (song.fade > 0 ? song.fade / FADE : 1) : 0; }
+  gain(song) { return this.enabled ? this.volume / 15 * (song.volume ?? 1) * (song.fade > 0 ? song.fade / FADE : 1) : 0; }
 
   /** Advance to now (in 1/60 s). Only the most important song moves, as on one sound card. */
   tick(now) {

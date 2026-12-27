@@ -9,7 +9,7 @@ import { runApp } from '@lowtolerance/taf/runtime';
 import { stdioTransport } from '@lowtolerance/taf/transport/stdio';
 import { openGameAudio } from './taf/terminal-audio.js';
 import { sciBank } from './taf/audio.js';
-import { agiFixture, fileStorage, createPlayer, libraryBank, BLOCKS, createLibrary, findGames } from './index.js';
+import { adventure, agiFixture, fileStorage, createPlayer, libraryBank, BLOCKS, createLibrary, findGames } from './index.js';
 
 const usage = `Usage: taf-sci [folder]
 
@@ -22,6 +22,8 @@ const usage = `Usage: taf-sci [folder]
   --bytes-per-second <n>  adapt drawing and Sixel scale to a link budget
   --client-report         print session diagnostics on exit
   --demo          play the built-in AGI v2 puzzle
+  --sci-demo <id> play the harbor scene (sci01, sci1, sci11)
+  --dialect <id>  override SCI detection (sci0, sci01, sci1, sci11)
   --detect        negotiate graphics, pointer, keyboard and geometry
   --kitty         assert Kitty graphics support
   --mouse         enable SGR mouse on a known compatible terminal
@@ -38,6 +40,7 @@ let parsed;
 try {
   parsed = parseArgs({ allowPositionals: true, options: {
     'bytes-per-second': { type: 'string' }, 'client-report': { type: 'boolean' },
+    dialect: { type: 'string' }, 'sci-demo': { type: 'string' },
     demo: { type: 'boolean' }, kitty: { type: 'boolean' }, mouse: { type: 'boolean' },
     'music-level': { type: 'string' }, 'effects-level': { type: 'string' },
     audio: { type: 'boolean' }, 'syncterm-audio': { type: 'boolean' }, 'syncterm-cache': { type: 'boolean' },
@@ -62,8 +65,15 @@ for (const level of ['music-level','effects-level']) {
     console.error('--' + level + ' requires a whole percentage from 0 to 100.'); process.exit(2);
   }
 }
-const games = flags.demo ? [] : findGames(folder);
-if (!flags.demo && !games.length) { console.error(`No SCI0 or AGI v2 game in "${folder}". Check resource.map and volumes (SCI0) or LOGDIR and VOL.0 (AGI).`); process.exit(1); }
+const demo = flags['sci-demo'];
+if (demo !== undefined && (flags.demo || !['sci01', 'sci1', 'sci11'].includes(demo)) ||
+    flags.dialect !== undefined && (demo || flags.demo || !['sci0', 'sci01', 'sci1', 'sci11'].includes(flags.dialect))) {
+  console.error('Invalid SCI dialect or conflicting demo options. See --help.'); process.exit(2);
+}
+const example = flags.demo ? agiFixture() : demo ? adventure(demo) : null;
+const games = example ? [] : findGames(folder);
+if (flags.dialect) for (const game of games) game.dialect = flags.dialect;
+if (!example && !games.length) { console.error(`No SCI or AGI v2 game in "${folder}". Check resource.map and volumes (SCI) or LOGDIR and VOL.0 (AGI).`); process.exit(1); }
 
 const terminal = stdioTransport(flags.ega ? { caps: makeCaps('ansi') } : {});
 let session, services, audio;
@@ -71,12 +81,12 @@ try {
   ({ session, services } = await openGameSession(terminal, {
     ...flags, linkBytesPerSecond: rate === undefined ? undefined : +rate, diagnostics: flags['client-report'],
   }));
-  audio = await openGameAudio(() => flags.demo ? sciBank([agiFixture()]) : libraryBank(games), {
+  audio = await openGameAudio(() => example ? sciBank([example]) : libraryBank(games), {
     music: Number(flags['music-level'] ?? 100), effects: Number(flags['effects-level'] ?? 100),
     enabled: flags.audio, syncterm: flags['syncterm-audio'], cache: flags['syncterm-cache'], session,
   });
   if (audio) services.audio = audio.service;
-  const app = flags.demo ? createPlayer({ files: agiFixture(), storage: fileStorage(join(flags.saves, 'agi-demo')) }) : createLibrary({ games, saves: flags.saves });
+  const app = example ? createPlayer({ files: example, storage: fileStorage(join(flags.saves, (demo ?? 'agi') + '-demo')) }) : createLibrary({ games, saves: flags.saves });
   const result = await runApp(session, app, services);
   if (result?.reason === 'error') throw result.error;
 } catch (error) {

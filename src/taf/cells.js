@@ -20,11 +20,12 @@ const N = SHADES.length;
 export const COLORS = SHADES.map(c => rgb(...c));
 const HALVES = Array(N); // shade -> the two EGA colors in it
 for (let a = 0; a < 16; a++) for (let b = a; b < 16; b++) HALVES[PAIR[a * 16 + b]] = [a, b];
-const LAB = SHADES.map(c => { // Oklab, where distance matches what the eye sees
+const toLab = c => { // Oklab, where distance matches what the eye sees
   const [r, g, b] = c.map(linear);
   const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b), m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b), s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b);
   return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.026 * l + 0.7828 * m - 0.8087 * s];
-});
+};
+const LAB = SHADES.map(toLab);
 const FAR = new Float32Array(N * N);
 for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) FAR[i * N + j] = Math.hypot(...LAB[i].map((v, k) => v - LAB[j][k]));
 
@@ -48,7 +49,35 @@ export function layout(cols, rows) {
   return { x: cols - w >> 1, y: rows - h >> 1, w, h };
 }
 
+const classic = { pair: PAIR, lab: LAB, colors: COLORS, distance: (i, j) => FAR[i * N + j] };
+function indexed(palette, exact) {
+  const lab = palette.map(toLab);
+  const pair = new Uint8Array(256);
+  const diff = (a, b) => Math.sqrt((a[0]-b[0])**2 + (a[1]-b[1])**2 + (a[2]-b[2])**2);
+  if (exact) {
+    for (let i = 0; i < 256; i++) {
+      let best = Infinity;
+      for (let j = 0; j < 16; j++) {
+        const d = diff(lab[i], LAB[j]);
+        if (d < best) { pair[i] = j; best = d; }
+      }
+    }
+    return { ...classic, pair };
+  }
+  // Only measure color pairs sharing a cell, even when a palette cycles.
+  const cache = new Float32Array(65536);
+  for (let i = 0; i < 256; i++) pair[i] = i;
+  return { pair, lab, colors: palette.map(c => rgb(...c)), distance(i, j) {
+    if (i === j) return 0;
+    const k = i * 256 + j;
+    return cache[k] || (cache[k] = diff(lab[i], lab[j]));
+  } };
+}
+
 export class CellRenderer {
+  #palette;
+  #profile = classic;
+  #exact;
   #key = '';
   #cells = [];
   #last = new Uint8Array(W * H);
@@ -63,10 +92,10 @@ export class CellRenderer {
 
   /** The most frequent color in a block, for the background behind text. */
   #common(map, x0, x1, y0, y1) {
-    const counts = new Uint16Array(N);
+    const counts = new Uint16Array(256);
     let best = 0;
     for (let y = y0; y < Math.max(y1, y0 + 1); y++) for (let x = x0; x < Math.max(x1, x0 + 1); x++) {
-      const c = PAIR[map[y * W + x]];
+      const c = this.#profile.pair[map[y * W + x]];
       if (++counts[c] > counts[best]) best = c;
     }
     return best;
@@ -74,9 +103,9 @@ export class CellRenderer {
 
   // Drawn outlines are one dark pixel wide. Give them more say, or scaling loses them.
   #weight(map, x, y) {
-    const i = y * W + x, light = LAB[PAIR[map[i]]][0] + 0.12;
-    const across = x > 0 && x < W - 1 && LAB[PAIR[map[i - 1]]][0] > light && LAB[PAIR[map[i + 1]]][0] > light;
-    const upright = y > 0 && y < H - 1 && LAB[PAIR[map[i - W]]][0] > light && LAB[PAIR[map[i + W]]][0] > light;
+    const i = y * W + x, light = this.#profile.lab[this.#profile.pair[map[i]]][0] + 0.12;
+    const across = x > 0 && x < W - 1 && this.#profile.lab[this.#profile.pair[map[i - 1]]][0] > light && this.#profile.lab[this.#profile.pair[map[i + 1]]][0] > light;
+    const upright = y > 0 && y < H - 1 && this.#profile.lab[this.#profile.pair[map[i - W]]][0] > light && this.#profile.lab[this.#profile.pair[map[i + W]]][0] > light;
     return across || upright ? 1.7 : 1;
   }
 
@@ -87,12 +116,12 @@ export class CellRenderer {
       let y0 = Math.min(H - 1, this.ys[down * cy + j]);
       if (y0 < 10 && y1 > 10) y0 = 10; // do not mix the status line into the picture
       for (let y = y0; y < Math.max(y1, y0 + 1); y++) for (let x = x0; x < Math.max(this.xs[2 * cx + i + 1], x0 + 1); x++) {
-        const c = PAIR[map[y * W + x]], w = this.#weight(map, x, y);
+        const c = this.#profile.pair[map[y * W + x]], w = this.#weight(map, x, y);
         sum.set(c, (sum.get(c) ?? 0) + w); total.set(c, (total.get(c) ?? 0) + w);
       }
     }
     const top = [...total].sort((a, b) => b[1] - a[1]).slice(0, 7).map(c => c[0]);
-    const cost = (sum, c) => { let e = 0; for (const [k, w] of sum) e += FAR[k * N + c] * w; return e; };
+    const cost = (sum, c) => { let e = 0; for (const [k, w] of sum) e += this.#profile.distance(k, c) * w; return e; };
     if (!exact && top.length === 1) return [' ', top[0], top[0]];
     const colors = exact ? [...new Set(top.flatMap(c => HALVES[c]))] : top;
     const costs = colors.map(c => sums.map(sum => cost(sum, c)));
@@ -116,6 +145,13 @@ export class CellRenderer {
   /** exact: classic terminals, with 16 colors and CP437. blocks: one of BLOCKS. */
   draw(screen, frame, { exact = false, blocks = 'half', glyphs: names = {}, footer = false } = {}) {
     const at = layout(screen.cols, screen.rows - Number(footer === true)), { bare, shift } = frame, shape = SHAPES[exact ? 'half' : blocks] ?? SHAPES.half;
+    if (this.#palette !== frame.palette || this.#exact !== exact) {
+      this.#cells = [];
+      this.#palette = frame.palette;
+      this.#exact = exact;
+      this.#profile = frame.palette ? indexed(frame.palette, exact) : classic;
+    }
+    const { colors, pair } = this.#profile;
     const { down } = shape;
     this.#resize(at.w, at.h, down, [at.w, at.h, exact, shape.chars.length, shape.masks.length].join());
     const { xs, ys } = this;
@@ -131,7 +167,7 @@ export class CellRenderer {
       const n = y * at.w + x;
       if (!this.#cells[n] || changed(xs[2 * x], xs[2 * x + 2], ys[down * y], ys[down * y + down])) this.#cells[n] = this.#cell(bare, x, y, shape, exact);
       const [ch, fg, bg] = this.#cells[n];
-      screen.set(at.x + x + dx, at.y + y + dy, ch, COLORS[fg], COLORS[bg]);
+      screen.set(at.x + x + dx, at.y + y + dy, ch, colors[fg], colors[bg]);
     }
     old.set(bare);
 
@@ -156,8 +192,9 @@ export class CellRenderer {
         const x = col + g.index;
         if (x < 0 || x >= at.w) continue;
         const bg = this.#common(bare, xs[2 * x], xs[2 * x + 2], ys[down * row], ys[down * row + down]);
-        const fg = g.fg === bg ? bg === 0 ? 7 : 0 : g.fg;
-        screen.set(at.x + x + dx, at.y + row + dy, names[g.ch] ?? glyph(g.ch), COLORS[fg], COLORS[bg]);
+        const ink = frame.palette ? pair[g.fg] : g.fg;
+        const fg = colors[ink] !== colors[bg] ? ink : this.#profile.lab[bg][0] > .5 ? 0 : frame.palette && !exact ? 255 : 7;
+        screen.set(at.x + x + dx, at.y + row + dy, names[g.ch] ?? glyph(g.ch), colors[fg], colors[bg]);
       }
     }
     if (frame.caret) {

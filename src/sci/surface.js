@@ -1,4 +1,4 @@
-// The 320x200 EGA screen with its priority and control maps.
+// The 320x200 EGA or indexed VGA screen with its priority and control maps.
 //
 // Text is kept twice: as pixels in vis, and as a list of glyphs. bare is the same screen
 // without the text pixels, and before dithering: each byte is a pair of colors, high and low. A client with real pixels shows vis. A terminal
@@ -24,6 +24,8 @@ export class Surface {
   caret = null;
   version = 0;
   #line = 0;
+  get white() { return this.palette ? 255 : 15; }
+  flat(c) { return this.palette ? c : c * 17; }
 
   #inside(g, r) {
     const x = g.x + g.w / 2, y = g.y + g.h / 2;
@@ -35,7 +37,7 @@ export class Surface {
     this.version++;
     for (let y = r.y; y < r.y + r.h; y++) {
       const a = y * W + r.x, b = a + r.w;
-      if (color >= 0) { this.vis.fill(color, a, b); this.bare.fill(color * 17, a, b); }
+      if (color >= 0) { this.vis.fill(color, a, b); this.bare.fill(this.flat(color), a, b); }
       if (priority >= 0) this.pri.fill(priority, a, b);
       if (control >= 0) this.ctl.fill(control, a, b);
     }
@@ -56,7 +58,7 @@ export class Surface {
   invert(rect, a, b) {
     const r = clip(rect);
     this.version++;
-    for (const [map, a1, b1] of [[this.vis, a, b], [this.bare, a * 17, b * 17]])
+    for (const [map, a1, b1] of [[this.vis, a, b], [this.bare, this.flat(a), this.flat(b)]])
       for (let y = r.y; y < r.y + r.h; y++)
         for (let i = y * W + r.x, end = i + r.w; i < end; i++)
           map[i] = map[i] === a1 ? b1 : map[i] === b1 ? a1 : map[i];
@@ -88,7 +90,7 @@ export class Surface {
       for (let i = Math.max(0, -x); i < cel.w && x + i < W; i++) {
         const c = cel.px[j * cel.w + i], at = (y + j) * W + x + i;
         if (c === cel.clear || priority >= 0 && this.pri[at] > priority) continue;
-        this.vis[at] = c; this.bare[at] = c * 17;
+        this.vis[at] = c; this.bare[at] = this.flat(c);
         if (priority >= 0) this.pri[at] = priority;
       }
   }
@@ -105,7 +107,7 @@ export class Surface {
       const picture = code < 32 && (code < 24 || code > 27);
       for (let j = 0; j < g.h; j++) for (let i = 0; i < g.w; i++) {
         const px = x + i, py = y + j;
-        if (g.bit(i, j) && !(gray && px + py & 1) && px >= 0 && px < W && py >= 0 && py < H) { this.vis[py * W + px] = color; if (picture) this.bare[py * W + px] = color * 17; }
+        if (g.bit(i, j) && !(gray && px + py & 1) && px >= 0 && px < W && py >= 0 && py < H) { this.vis[py * W + px] = color; if (picture) this.bare[py * W + px] = this.flat(color); }
       }
       if (!picture) this.glyphs.push({ x, y, w: g.w, h: font.height, ch, fg: gray ? 8 : color, line, index, first, total, count: text.length, align });
       index++;

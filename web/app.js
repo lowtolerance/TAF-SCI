@@ -1,3 +1,5 @@
+import { Resources } from '/src/sci/resources.js';
+import { adventure } from '/fixtures/adventure.js';
 import { Screen } from '@lowtolerance/taf/term/screen';
 import { createPageAudio } from '/audio/web/page.js';
 import { createPlayer } from '/src/taf/player.js';
@@ -17,13 +19,13 @@ function paused(value) {
   canvas.style.opacity = value ? '.45' : '1';
 }
 
-async function launch(files, label) {
+async function launch(files, label, dialect = 'auto') {
   if (loading) return;
   loading = true;
   try {
     if (active) { active.exit(); await active.done; }
     const graphics = createCanvasOutput(canvas);
-    const bank = sciBank([files]), audio = bank && createPageAudio({ bank });
+    const bank = sciBank([{ files, dialect }]), audio = bank && createPageAudio({ bank });
     const queue = [];
     let wake;
     const ui = {
@@ -53,7 +55,7 @@ async function launch(files, label) {
     sound.textContent = sound.disabled ? 'Silent' : 'Enable sound';
     status.textContent = label;
     canvas.focus();
-    game.done = createPlayer({ files, onPause: paused })(ui)
+    game.done = createPlayer({ files, dialect, onPause: paused })(ui)
       .then(result => { status.textContent = result.error?.message ?? 'Game ended'; })
       .catch(error => { status.textContent = error.message; })
       .finally(() => { active = undefined; audio?.close(); sound.disabled = true; });
@@ -63,6 +65,12 @@ async function launch(files, label) {
 }
 
 $('#demo').onclick = () => launch(agiFixture(), 'AGI v2 • Lock Room');
+const formats = { sci0: 'SCI0', sci01: 'SCI01', sci1: 'SCI1', sci11: 'SCI1.1' };
+$('#harbor').onclick = () => {
+  const choice = $('#dialect').value;
+  const dialect = ['sci01', 'sci1'].includes(choice) ? choice : 'sci11';
+  launch(adventure(dialect), formats[dialect] + ' • Starlight', dialect);
+};
 $('#open').onclick = () => $('#files').click();
 $('#files').onchange = async event => {
   const selected = [...event.target.files];
@@ -74,7 +82,10 @@ $('#files').onchange = async event => {
   try {
     const files = new Map();
     for (const file of selected) files.set(file.name.toLowerCase(), new Uint8Array(await file.arrayBuffer()));
-    await launch(files, files.has('resource.map') ? 'SCI0' : 'AGI v2');
+    if (files.has('resource.map')) {
+      const { dialect } = new Resources(files, { dialect: $('#dialect').value });
+      await launch(files, formats[dialect], dialect);
+    } else await launch(files, 'AGI v2');
   } catch (error) { status.textContent = error.message; }
 };
 pause.onclick = () => { send(control('p')); canvas.focus(); };

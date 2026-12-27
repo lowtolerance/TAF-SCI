@@ -1,4 +1,4 @@
-// The SCI0 text parser: vocabulary, grammar and Said matching.
+// The SCI text parser: vocabulary, grammar and Said matching.
 //
 // A sentence becomes a tree of roles, using the game's own grammar (vocab.900):
 // 0x141 root, 0x142 direct object, 0x143 indirect object, 0x144 modifier, 0x145 ignored.
@@ -7,12 +7,16 @@ const u16 = (b, i) => b[i] | b[i + 1] << 8;
 const ROOT = 0x141, DOBJ = 0x142, IOBJ = 0x143, MOD = 0x144, CLASS = 0x146, GROUP = 0x14d;
 const ANY = 0xfff;
 
-function readWords(b) {
+function readWords(b, later) {
   const words = new Map();
-  let p = 52, prev = '';
+  let p = later ? 510 : 52, prev = '';
   while (p + 4 < b.length) {
     let word = prev.slice(0, b[p++]);
-    for (;;) { const c = b[p++]; word += String.fromCharCode(c & 127); if (c & 128 || p >= b.length) break; }
+    if (later) {
+      while (p < b.length && b[p]) word += String.fromCharCode(b[p++]);
+      p++;
+    } else for (;;) { const c = b[p++]; word += String.fromCharCode(c & 127); if (c & 128 || p >= b.length) break; }
+    if (p + 3 > b.length) break;
     const id = b[p] << 16 | b[p + 1] << 8 | b[p + 2];
     p += 3;
     if (!words.has(word)) words.set(word, []);
@@ -47,8 +51,9 @@ export class Parser {
   tree = null;
 
   constructor(resources) {
-    const main = resources.get('vocab', 0), suffix = resources.get('vocab', 901), grammar = resources.get('vocab', 900);
-    this.words = main ? readWords(main) : new Map();
+    const later = resources.dialect && resources.dialect !== 'sci0';
+    const main = resources.get('vocab', later ? 900 : 0), suffix = resources.get('vocab', later ? 902 : 901), grammar = resources.get('vocab', later ? 901 : 900);
+    this.words = main ? readWords(main, later) : new Map();
     this.suffixes = suffix ? readSuffixes(suffix) : [];
     this.rules = grammar ? readGrammar(grammar) : new Map();
   }

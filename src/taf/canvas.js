@@ -13,7 +13,7 @@ export function createCanvasOutput(canvas) {
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('Canvas 2D output unavailable');
   const image = context.createImageData(W, H);
-  let previous;
+  let previous, colors;
   return {
     mode: 'canvas',
     point(clientX, clientY) {
@@ -21,12 +21,13 @@ export function createCanvasOutput(canvas) {
       const x = Math.floor((clientX - left) * W / width), y = Math.floor((clientY - top) * H / height);
       if (x >= 0 && x < W && y >= 0 && y < H) return { x, y };
     },
-    present(map) {
+    present(map, palette = EGA) {
+      if (colors !== palette) { previous = undefined; colors = palette; }
       const area = dirtyRect(previous, map);
       if (!area) return true;
       for (let y = area.y; y < area.y + area.h; y++) {
         for (let i = y * W + area.x, end = i + area.w; i < end; i++) {
-          const rgb = EGA[map[i] & 15];
+          const rgb = palette[map[i]];
           image.data[4 * i] = rgb[0];
           image.data[4 * i + 1] = rgb[1];
           image.data[4 * i + 2] = rgb[2];

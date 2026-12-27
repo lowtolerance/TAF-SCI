@@ -22,9 +22,9 @@ const STEP = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], home: [-
 
 const directions = Object.fromEntries(Object.keys(STEP).map(name => [name, [name]]));
 
-export function createPlayer({ files, storage, ...options }) {
+export function createPlayer({ files, storage, dialect, era, vga, ...options }) {
   const Interpreter = files instanceof Map && isAgiGame(files) ? AgiEngine : Engine;
-  return ui => playSession(ui, (clock, random) => new Interpreter(files, { storage: storage ?? memoryStorage(), clock, random }), options);
+  return ui => playSession(ui, (clock, random) => new Interpreter(files, { storage: storage ?? memoryStorage(), dialect, era, vga, clock, random }), options);
 }
 
 // Terminal events identify cells. Aim at cell centers, ignoring the letterbox
@@ -59,7 +59,9 @@ export async function playSession(ui, start, {
     if (type === 'key') return engine.key(x, y);
     if (type === 'pointer' || type === 'hide') pointer.on = type === 'pointer';
     Object.assign(pointer, { x, y });
-    Object.assign(engine.mouse, { x, y, present: native || pointer.on });
+    if (engine.moveMouse) engine.moveMouse(x, y);
+    else Object.assign(engine.mouse, { x, y });
+    engine.mouse.present = native || pointer.on;
     if (type === 'click' || type === 'right') engine.click(x, y, type === 'right');
     if (pointer.on || type === 'hide') force = true;
   }

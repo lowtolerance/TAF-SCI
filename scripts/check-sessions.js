@@ -5,11 +5,13 @@ import { runApp } from '@lowtolerance/taf/runtime';
 import { makeCaps } from '@lowtolerance/taf/term/caps';
 import { MemoryTransport } from '@lowtolerance/taf/transport/memory';
 import { openGameSession } from '../src/taf/client.js';
-import { createPlayer, agiFixture, createRecording } from '../src/index.js';
+import { sciFixture } from '../fixtures/sci.js';
+import { createPlayer, adventure, agiFixture, createRecording } from '../src/index.js';
 
 const count = Number(process.argv[2] ?? 200);
 assert.ok(Number.isInteger(count) && count >= 1 && count <= 500);
-const files = agiFixture(), callers = [];
+const games = [agiFixture()], callers = [];
+if (process.argv.includes('--mixed')) games.push(sciFixture(), adventure('sci01'), adventure('sci1'), adventure('sci11'));
 const start = performance.now();
 try {
   for (let i = 0; i < count; i++) {
@@ -20,6 +22,7 @@ try {
     const wire = new MemoryTransport({ caps, capacity: i % 5 ? 32 : 1 });
     const { session, services } = await openGameSession(wire);
     const record = createRecording({seed:i});
+    const files = games[i % games.length];
     const task = runApp(session, createPlayer({files, record}), services);
     task.catch(()=>{});
     callers.push({wire, session, record, task, i});
@@ -47,7 +50,7 @@ try {
   }
   const results = await Promise.all(callers.map(c=>c.task));
   assert.ok(results.every(r=>r.reason==='left'));
-  console.log({ callers: count, launchMs: Math.round(ready-start), totalMs: Math.round(performance.now()-start),
+  console.log({ callers: count, games: games.length, launchMs: Math.round(ready-start), totalMs: Math.round(performance.now()-start),
     rssMiB: Math.round(process.memoryUsage().rss/1048576) });
 } finally {
   for (const {session,wire} of callers) {

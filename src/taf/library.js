@@ -2,22 +2,25 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fits, help, resizeNotice } from './guide.js';
+import { GAME_FILE } from '../sci/resources.js';
 import { createPlayer } from './player.js';
 import { AGI_FILE, isAgiGame } from '../agi/engine.js';
 import { sciBank, songId } from './audio.js';
-
-const WANTED = /^(resource\.(map|\d{3})|(view|pic|script|text|sound|vocab|font|cursor|patch)\.\d{3})$/i;
 
 /** Read one game folder into memory. */
 export function readGame(dir) {
   const files = new Map();
   for (const name of readdirSync(dir)) {
-    if (WANTED.test(name) || AGI_FILE.test(name))
+    if (GAME_FILE.test(name) || AGI_FILE.test(name))
       files.set(name.toLowerCase(), new Uint8Array(readFileSync(join(dir, name))));
   }
   return files;
 }
-const clean = ({ name, glyphs }) => ({ ...(typeof name === 'string' && { name }), ...(glyphs && { glyphs }) });
+const clean = ({ name, glyphs, dialect, era, vga }) => ({
+  ...(typeof name === 'string' && { name }), ...(glyphs && { glyphs }),
+  ...(typeof dialect === 'string' && { dialect }), ...(typeof era === 'string' && { era }),
+  ...(typeof vga === 'boolean' && { vga }),
+});
 function isGame(dir) {
   try {
     const names = readdirSync(dir);
@@ -30,17 +33,17 @@ function isGame(dir) {
  * letters that a game's own fonts draw in place of ordinary characters.
  */
 export function readSettings(dir) {
-  try { const { name, glyphs } = JSON.parse(readFileSync(join(dir, 'taf-sci.json'), 'utf8')); return { name, glyphs }; } catch { return {}; }
+  try { return clean(JSON.parse(readFileSync(join(dir, 'taf-sci.json'), 'utf8'))); } catch { return {}; }
 }
 
 /** The folder itself if it holds a game, otherwise its immediate subfolders that do. */
 export function findGames(root) {
   root = resolve(root);
-  if (isGame(root)) return [{ name: basename(root), ...clean(readSettings(root)), dir: root }];
+  if (isGame(root)) return [{ name: basename(root), ...readSettings(root), dir: root }];
   if (!existsSync(root)) return [];
   return readdirSync(root).map(name => ({ name, dir: join(root, name) }))
     .filter(g => { try { return statSync(g.dir).isDirectory() && isGame(g.dir); } catch { return false; } })
-    .map(g => ({ ...g, ...clean(readSettings(g.dir)) }))
+    .map(g => ({ ...g, ...readSettings(g.dir) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -63,7 +66,7 @@ export function fileStorage(dir) {
 export function libraryBank(games) {
   function* banks() {
     for (const game of games) {
-      try { yield readGame(game.dir); } catch { yield new Map(); }
+      try { yield { ...game, files: readGame(game.dir) }; } catch { yield new Map(); }
     }
   }
   return sciBank(banks());
@@ -76,7 +79,7 @@ export function createLibrary({ games, saves = 'saves' }) {
     const play = async game => {
       try {
         const result = await ui.push(createPlayer({
-          files: readGame(game.dir), glyphs: game.glyphs, song: n => songId(n, games.indexOf(game)),
+          ...clean(game), files: readGame(game.dir), song: n => songId(n, games.indexOf(game)),
           storage: fileStorage(join(resolve(saves), basename(game.dir).replace(/[^\w-]/g, '_'))),
         }), ui.services);
         return result.reason === 'error' ? `${game.name} stopped: ${result.error.message}` : '';
@@ -108,7 +111,7 @@ export function createLibrary({ games, saves = 'saves' }) {
       s.clear({ bg: 0 });
       s.hideCursor();
       s.box(x, 1, w, Math.min(room, Math.max(1, games.length)) + 4, { fg: 15, bg }, { kind: 'double', title: 'SCI / AGI PLAYER', titleStyle: { fg: 14, bg } });
-      if (!games.length) s.put(x + 3, 3, 'No SCI0 or AGI games found.'.slice(0, w - 5), { fg: 7, bg });
+      if (!games.length) s.put(x + 3, 3, 'No SCI or AGI games found.'.slice(0, w - 5), { fg: 7, bg });
       games.slice(top, top + room).forEach((g, i) => {
         const on = top + i === index;
         s.put(x + 2, 3 + i, ` ${g.name}`.padEnd(w - 4).slice(0, w - 4), { fg: on ? 0 : 15, bg: on ? 7 : bg });

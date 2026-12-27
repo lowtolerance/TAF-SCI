@@ -8,3 +8,5 @@ export { AgiEngine, isAgiGame } from './agi/engine.js';
 export { agiFixture } from './agi/fixture.js';
 export { createCanvasOutput } from './taf/canvas.js';
 export { createRecording } from './taf/recording.js';
+export { Resources } from './sci/resources.js';
+export { adventure } from '../fixtures/adventure.js';

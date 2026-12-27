@@ -6,7 +6,7 @@
 *{box-sizing:border-box}body{margin:0;background:#10141d;color:#ebf1fa;font:15px system-ui}
 main{width:min(92vw,84vh,800px);margin:3vh auto}header,nav,form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 header{justify-content:space-between;margin:0 0 12px}h1{font:700 22px monospace;margin:0;color:#7cffe1}
-button,input,label{font:inherit;color:inherit;padding:8px 12px;border:1px solid #566276;background:#202a3b;border-radius:5px}
+button,input,select,label{font:inherit;color:inherit;padding:8px 12px;border:1px solid #566276;background:#202a3b;border-radius:5px}
 button,label{cursor:pointer}button:hover,label:hover{border-color:#7cffe1}
 canvas{display:block;background:#000;width:100%;height:auto;aspect-ratio:4/3;touch-action:none;outline:1px solid #4f6278}
 figure{margin:15px 0;position:relative}#pause[aria-pressed=true]{color:#7cffe1}
@@ -26,7 +26,10 @@ small{display:block;margin-top:14px;line-height:1.6}
 </script>
 <main>
 <header><h1>TAF-SCI</h1><span role="status" id="status">Loading player…</span></header>
-<nav><button id="demo">AGI demo</button><button id="open">Open game files</button>
+<nav><button id="demo">AGI demo</button><select id="dialect" aria-label="SCI format">
+<option value="auto">Auto-detect SCI</option><option value="sci0">SCI0</option>
+<option value="sci01">SCI01</option><option value="sci1">SCI1</option><option value="sci11">SCI1.1</option>
+</select><button id="harbor">SCI demo</button><button id="open">Open game files</button>
 <input type="file" id="files" multiple hidden><button id="sound">Enable sound</button>
 <button id="pause">Pause</button></nav>
 <figure><canvas tabindex="0" aria-label="Adventure game"></canvas></figure>
@@ -35,7 +38,7 @@ small{display:block;margin-top:14px;line-height:1.6}
 <button data-key="escape">Esc</button><button data-key="enter">Enter</button>
 </nav>
 <form><input aria-label="Command" placeholder="Type a command" autocomplete="off" autocapitalize="none" maxlength="80"><button>Send</button></form>
-<small>Tap to click. Hold for a secondary click. Select all SCI0 or AGI v2 files from one game at once. Files stay on your device. Saves last until you switch games or close the page.</small>
+<small>Tap to click. Hold for a secondary click. The SCI demo uses SCI1.1 by default. Choose SCI01 or SCI1 to play earlier versions. Select all SCI0, SCI01, SCI1, SCI1.1 or AGI v2 files from one game at once. Files stay on your device. Saves last until you switch games or close the page.</small>
 </main>
 <script type="module" src="/web/app.js"></script>
 </html>

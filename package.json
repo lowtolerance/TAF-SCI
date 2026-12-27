@@ -1,7 +1,7 @@
 {
   "name": "taf-sci",
   "version": "0.1.0",
-  "description": "Play SCI0 and AGI v2 adventures in TAF 1.6 terminals and browsers",
+  "description": "Play SCI0, SCI01, SCI1, SCI1.1 and AGI v2 adventures in TAF 1.6 terminals and browsers",
   "private": true,
   "type": "module",
   "engines": {

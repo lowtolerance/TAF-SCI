@@ -5,6 +5,7 @@ import { readView, readFont, drawPicture } from './art.js';
 import { VM, GameError } from './vm.js';
 import { Parser } from './parser.js';
 import { Ui } from './ui.js';
+import { Palette } from './palette.js';
 import { Songs } from './sound.js';
 import { createKernel, BANDS } from './kernel.js';
 
@@ -21,8 +22,10 @@ export function memoryStorage() {
 class Files { // small text files that a game's own scripts read and write
   #open = new Map();
   constructor(storage) { this.storage = storage; }
+  path(name) { return 'file-' + name.split(/[\\/:]/).at(-1).toLowerCase().replace(/[^a-z0-9._-]/g, '_').slice(0, 40); }
+  exists(name) { return this.storage.read(this.path(name)) !== null; }
   open(name, mode) {
-    name = 'file-' + name.split(/[\\/:]/).at(-1).toLowerCase().replace(/[^a-z0-9._-]/g, '_').slice(0, 40);
+    name = this.path(name);
     const data = mode === 2 ? null : this.storage.read(name);
     if (data === null && mode === 1) return 0;
     let handle = 1;
@@ -31,7 +34,30 @@ class Files { // small text files that a game's own scripts read and write
     this.#open.set(handle, { name, data: data ?? '', at: 0, dirty: data === null });
     return handle;
   }
-  write(handle, text) { const f = this.#open.get(handle); if (f && f.data.length < 65536) { f.data += text; f.dirty = true; } }
+  write(handle, text) {
+    const f = this.#open.get(handle);
+    if (!f) return 0;
+    const chunk = text.slice(0, 65536 - f.at);
+    f.data = f.data.slice(0, f.at) + chunk + f.data.slice(f.at + chunk.length);
+    f.at += chunk.length;
+    f.dirty = true;
+    return chunk.length;
+  }
+  read(handle, count) {
+    const f = this.#open.get(handle);
+    if (!f) return '';
+    const data = f.data.slice(f.at, f.at + count);
+    f.at += data.length;
+    return data;
+  }
+  seek(handle, offset, from) {
+    const f = this.#open.get(handle);
+    if (!f) return 0;
+    const at = [0, f.at, f.data.length][from] + offset;
+    if (!(at >= 0 && at <= f.data.length)) return 0;
+    f.at = at;
+    return 1;
+  }
   line(handle, max) {
     const f = this.#open.get(handle);
     if (!f || f.at >= f.data.length) return null;
@@ -55,8 +81,11 @@ export class Engine {
   #asked = { at: -1, times: 0 };
   #held = { key: 0, at: 0 };
 
-  constructor(files, { storage = memoryStorage(), clock = systemClock, random = Math.random } = {}) {
-    this.resources = files instanceof Resources ? files : new Resources(files);
+  constructor(files, { storage = memoryStorage(), clock = systemClock, random = Math.random, dialect, era, vga } = {}) {
+    this.resources = files instanceof Resources ? files : new Resources(files, { dialect, era });
+    this.dialect = this.resources.dialect ?? 'sci0';
+    this.vga = vga ?? this.resources.vga ?? ['sci1', 'sci11'].includes(this.dialect);
+    this.graphics = { version: this.dialect, era: this.resources.era, vga: this.vga, top: 10 };
     Object.assign(this, { storage, clock, random });
     this.files = new Files(storage);
     this.started = clock.now();
@@ -66,15 +95,18 @@ export class Engine {
   }
 
   #boot() {
+    this.graphics.top = 10;
     this.vm = new VM(this.resources);
     this.surface = new Surface();
+    this.palette = this.vga ? new Palette(this) : null;
+    this.#views.clear();
     this.parser = new Parser(this.resources);
     this.songs = new Songs(this.vm, this.resources);
     this.ui = new Ui(this);
     this.picture16 = new Uint8Array(W * H).fill(0xff); // undithered color pairs
     Object.assign(this, {
       hunk: new Map(), nextHunk: 0, events: [], drawn: [], picNotValid: 0, restarting: 0, bands: BANDS,
-      mouse: { present: false, x: 160, y: 100 }, cursor: null, showMap: 'vis', shift: { x: 0, y: 0 }, curtain: null,
+      mouse: { present: false, x: 160, y: 100 }, cursor: null, cursorHidden: false, showMap: 'vis', shift: { x: 0, y: 0 }, curtain: null,
       moveCount: { mover: 0, value: 0 }, scriptCounts: false, parsed: 0, lastWait: this.ticks(),
     });
     this.saveDir = this.vm.heap.alloc(64);
@@ -110,7 +142,10 @@ export class Engine {
     const limit = this.clock.now() + 50;
     // A fixed-step host may hold now() constant throughout a wake. Keep
     // music running through script sleeps and bound work even on a frozen clock.
-    this.songs.tick(this.ticks());
+    const tick = this.ticks();
+    this.songs.tick(tick);
+    this.songs.digital?.tick(tick);
+    this.palette?.tick(tick);
     let slices = 0;
     while (this.clock.now() + 1e-7 >= this.#wake) {
       if (++slices > 256) return 1;
@@ -138,8 +173,17 @@ export class Engine {
   /** A click at a screen position (0-319, 0-199). Set mouse.present first if the player has a pointer. */
   click(x, y, right = false) {
     if (this.events.length > 30) return;
-    Object.assign(this.mouse, { x, y });
+    this.moveMouse(x, y);
+    ({ x, y } = this.mouse);
     for (const type of [1, 2]) this.events.push({ type, message: 0, modifiers: right ? 3 : 0, x, y });
+  }
+
+  moveMouse(x, y) {
+    const z = this.mouse.zone;
+    x = Math.max(0, Math.min(W - 1, Math.max(z?.left ?? 0, Math.min(z?.right ?? W - 1, x))));
+    y = Math.max(0, Math.min(H - 1, Math.max(z?.top ?? 0, Math.min(z?.bottom ?? H - 1, y))));
+    if (this.cursor?.cel && !this.cursorHidden && (this.mouse.x !== x || this.mouse.y !== y)) this.surface.version++;
+    Object.assign(this.mouse, { x, y });
   }
 
   /** What to show: vis as color indexes, or bare (color pairs) plus glyphs and caret for text-mode clients. */
@@ -147,7 +191,21 @@ export class Engine {
     const s = this.surface, map = this.showMap;
     if (map !== 'vis') return { vis: s[map], bare: s[map].map(v => v * 17), glyphs: [], caret: null, shift: this.shift };
     if (this.curtain) return { ...this.curtain.frame, glyphs: [], caret: null, shift: this.shift };
-    return { vis: s.vis, bare: s.bare, glyphs: s.glyphs, caret: s.caret, shift: this.shift };
+    const frame = { vis: s.vis, bare: s.bare, glyphs: s.glyphs, caret: s.caret, shift: this.shift };
+    if (s.palette) frame.palette = s.palette;
+    if (this.cursor?.cel && !this.cursorHidden && this.mouse.present) {
+      const { cel, x, y } = this.cursor;
+      // The cursor belongs to the output, never to a saved window or map.
+      frame.vis = s.vis.slice();
+      frame.bare = s.bare.slice();
+      const left = this.mouse.x - x, top = this.mouse.y - y;
+      for (let j = Math.max(0, -top); j < cel.h && top + j < H; j++)
+        for (let i = Math.max(0, -left); i < cel.w && left + i < W; i++) {
+          const c = cel.px[j * cel.w + i], at = (top + j) * W + left + i;
+          if (c !== cel.clear) { frame.vis[at] = c; frame.bare[at] = s.flat(c); }
+        }
+    }
+    return frame;
   }
 
   // ---- time ----
@@ -162,8 +220,8 @@ export class Engine {
   *pause(ticks) { yield { until: this.clock.now() + ticks * 1000 / 60 }; }
   *wait(ticks) {
     this.#polls = 0;
-    const due = this.lastWait + ticks, now = this.ticks();
-    if (due > now) { this.#rush = 0; yield* this.pause(Math.min(due - now, 0x7fff)); }
+    const elapsed = (this.ticks() - this.lastWait) & 0xffff;
+    if (ticks > elapsed) { this.#rush = 0; yield* this.pause(Math.min(ticks - elapsed, 0x7fff)); }
     else if (++this.#rush > 3) { this.#rush = 0; yield* this.pause(1); } // full speed, but not a whole CPU core
     const passed = this.ticks() - this.lastWait & 0xffff;
     this.lastWait = this.ticks();
@@ -181,7 +239,9 @@ export class Engine {
 
   // ---- resources ----
   view(number) {
-    if (!this.#views.has(number)) { const data = this.resources.get('view', number); this.#views.set(number, data && readView(data)); }
+    if (!this.#views.has(number)) { const data = this.resources.get('view', number); const view = data && readView(data, this.graphics);
+      this.#views.set(number, view);
+      this.palette?.merge(view?.palette); }
     return this.#views.get(number);
   }
   cel(view, loop, cel) { const l = this.view(view); if (!l) return null; const c = l[loop] ?? l[0]; return c[cel] ?? c[0]; }
@@ -207,14 +267,17 @@ export class Engine {
   beginPicture(style) {
     this.style = style & 0xff;
     if (style === -1 || style === 100) { this.curtain = null; return; }
-    if (!this.curtain) { const s = this.surface; this.curtain = { frame: { vis: s.vis.slice(), bare: s.bare.slice() } }; }
+    if (!this.curtain) { const s = this.surface; this.curtain = { frame: { vis: s.vis.slice(), bare: s.bare.slice(), palette: s.palette } }; }
   }
   picture(number, clear, daypart) {
-    const s = this.surface, from = 10 * W, touched = new Uint8Array(W * H), data = this.resources.get('pic', number);
-    if (clear) { s.fill({ x: 0, y: 10, w: W, h: H - 10 }, 15, 0, 0); this.picture16.fill(0xff); touched.fill(1); }
-    if (data) drawPicture(data, { vis: this.picture16, pri: s.pri, ctl: s.ctl, touched }, daypart);
+    const s = this.surface, from = this.graphics.top * W, touched = new Uint8Array(W * H), data = this.resources.get('pic', number);
+    if (clear) { s.fill({ x: 0, y: this.graphics.top, w: W, h: H - this.graphics.top }, s.white, 0, 0); this.picture16.fill(0xff); touched.fill(1); }
+    const info = data && drawPicture(data, { vis: this.picture16, pri: s.pri, ctl: s.ctl, touched }, daypart,
+      { ...this.graphics, overlay: !clear });
+    this.palette?.merge(info?.palette);
+    if (info?.bands) this.bands = info.bands;
     for (let i = from; i < W * H; i++) if (touched[i]) {
-      const pair = this.picture16[i], c = (i % W ^ i / W) & 1 ? pair >> 4 : pair & 15;
+      const pair = this.picture16[i], c = this.vga ? pair : (i % W ^ i / W) & 1 ? pair >> 4 : pair & 15;
       s.vis[i] = c; s.bare[i] = pair;
     }
     s.version++;
@@ -228,7 +291,7 @@ export class Engine {
       return [cu, cv, 1 - u, u, 1 - v, v, 1 - Math.max(cu, cv), Math.max(cu, cv), ((x >> 3) * 37 + (y >> 3) * 61) % 97 / 97][kind] ?? 0;
     };
     for (let f = 1; f < frames; f++) {
-      for (let y = 10; y < H; y++) for (let x = 0; x < W; x++) if (at(x, y) <= f / frames) { const i = y * W + x; frame.vis[i] = s.vis[i]; frame.bare[i] = s.bare[i]; }
+      for (let y = this.graphics.top; y < H; y++) for (let x = 0; x < W; x++) if (at(x, y) <= f / frames) { const i = y * W + x; frame.vis[i] = s.vis[i]; frame.bare[i] = s.bare[i]; }
       s.version++;
       yield* this.pause(2);
     }
@@ -251,7 +314,7 @@ export class Engine {
     for (const name of this.storage.list()) {
       const m = name.startsWith(prefix) && /^(\d{3})\.sav$/.exec(name.slice(prefix.length));
       if (!m) continue;
-      try { const { format, description, version, when } = JSON.parse(this.storage.read(name)); if (format === SAVE) out.push({ slot: +m[1], description, version, when }); } catch { /* damaged: leave it out */ }
+      try { const { format, dialect = 'sci0', description, version, when } = JSON.parse(this.storage.read(name)); if (format === SAVE && dialect === this.dialect) out.push({ slot: +m[1], description, version, when }); } catch { /* damaged: leave it out */ }
     }
     return out.sort((a, b) => b.when - a.when);
   }
@@ -259,7 +322,7 @@ export class Engine {
     const { vm } = this, { heap } = vm;
     vm.reclaim();
     const state = {
-      format: SAVE, description, version, when: this.clock.date().getTime(),
+      format: SAVE, dialect: this.dialect, vga: this.vga, palette: this.palette?.save(), description, version, when: this.clock.date().getTime(),
       heap: pack(heap.bytes), used: [...heap.used], free: heap.free,
       scripts: [...vm.scripts.values()], classes: vm.classes, clones: [...vm.clones], fields: vm.dumpFields(),
       menus: this.ui.menus, menuOn: this.ui.menuOn, ports: [this.ui.wm.id, this.ui.pic.id],
@@ -271,7 +334,7 @@ export class Engine {
   restore(game, slot, version) {
     let state;
     try { state = JSON.parse(this.storage.read(this.#saveName(game, slot))); } catch { return 0; }
-    if (state?.format !== SAVE || version && state.version !== version) return 0;
+    if (state?.format !== SAVE || (state.dialect ?? 'sci0') !== this.dialect || !!state.vga !== this.vga || version && state.version !== version) return 0;
     throw new Jump('restore', state);
   }
   #revive(state) {
@@ -280,6 +343,7 @@ export class Engine {
     heap.used = new Map(state.used); heap.free = state.free;
     vm.scripts = new Map(state.scripts.map(s => [s.number, s]));
     vm.classes = state.classes; vm.clones = new Set(state.clones); vm.loadFields(state.fields);
+    this.palette?.restore(state.palette);
     ui.menus = state.menus; ui.menuOn = state.menuOn;
     ui.ports.clear();
     [ui.wm.id, ui.pic.id] = state.ports;

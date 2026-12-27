@@ -28,3 +28,9 @@ The canvas keeps the unscaled indexed image in a 320×200 backing store. Only ch
 Terminal pointer reports use the center of the presented cell. Padding and the footer are excluded. TAF's pixel mouse negotiation improves terminal coordinate handling, but the app still receives cell positions. The browser viewer can report exact game pixels. F11 or Ctrl+O keeps the virtual pointer available on keyboard-only connections.
 
 Run `node --test test/display.test.js test/client-w10.test.js test/compact.test.js test/formats.test.js` for in-memory protocol, fallback, rendering, and game-loop checks. The display tests drive the bundled AGI game through pause, resume, resize, two commands and exit over three terminal profiles. These checks inspect wire bytes and simulated displays. A physical client can have additional palette, font or Sixel quirks.
+
+## Indexed VGA
+
+Each VGA session owns its palette and publishes a new color table on change. A palette-only update repaints Canvas, Bitmap and cell colors even when all 64,000 indices are identical. A host implementing indexed output accepts `present(indices, palette)`, with the EGA palette implied when the second argument is absent. Priority and control debugging use EGA. A view cursor is composited on a copy, so it cannot enter sprite backgrounds or saved windows.
+
+A Sixel client with at least 256 measured color registers can receive the full table. Smaller register sets use sixteen-color mapping. The same 60,000-byte packet limit and fallback apply. In cell mode the renderer compares VGA colors in Oklab, maps classic clients to EGA and keeps text as characters. Native and virtual pointers share the same game coordinates.

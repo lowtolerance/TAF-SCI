@@ -5,7 +5,7 @@ import { BLOCKS, CellRenderer, layout } from './cells.js';
 import { fits, hint } from './guide.js';
 
 const HEIGHT = 240; // EGA's 320x200 pixels were displayed on a 4:3 screen.
-const rgb565 = EGA.map(([r, g, b]) =>
+const makeTable = palette => palette.map(([r, g, b]) =>
   Math.round(r * 31 / 255) << 11 | Math.round(g * 63 / 255) << 5 | Math.round(b * 31 / 255));
 
 function pixels({ vis, shift }, pointer) {
@@ -39,7 +39,7 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
   const cells = new CellRenderer(), service = ui.services.graphics;
   const classic = ui.services.colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
   let blocks = BLOCKS.includes(ui.services.blocks) ? ui.services.blocks : 'half';
-  let active, area, rejected, bitmapFrame, prepared;
+  let active, area, rejected, bitmapFrame, prepared, palette, rgb565;
   const dimensions = () => [ui.cols, ui.rows].join('/');
   const cellArea = () => layout(ui.cols, ui.rows - 1);
 
@@ -67,6 +67,10 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
   function bitmap(frame, pointer) {
     active = 'kitty';
     const map = pixels(frame, pointer);
+    if (!rgb565 || palette !== frame.palette) {
+      palette = frame.palette;
+      rgb565 = makeTable(palette ?? EGA);
+    }
     bitmapFrame ??= { width: W, height: HEIGHT, pixels: new Uint16Array(W * HEIGHT) };
     for (let y = 0; y < HEIGHT; y++) {
       const row = Math.floor(y * H / HEIGHT) * W;
@@ -87,7 +91,7 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
         // A runView flush after the write must not erase that image.
         if (active !== 'canvas') ui.flush();
       }
-      if (service.present(pixels(frame, pointer))) {
+      if (service.present(pixels(frame, pointer), frame.palette)) {
         area = service.viewport ?? { x: 0, y: 0, w: ui.cols, h: ui.rows };
         return true;
       }

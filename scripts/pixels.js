@@ -7,7 +7,7 @@ const port = Number(process.env.PORT || 3036);
 const server = createServer(async (req, res) => {
   let path = req.url === '/' ? 'web/index.html' : req.url.slice(1);
   if (!['GET', 'HEAD'].includes(req.method) || req.headers.host !== '127.0.0.1:' + server.address().port ||
-      !/^(web\/(index\.html|app\.js)|(?:src|taf|audio)\/(?:[\w-]+\/)*[\w-]+\.js)$/.test(path)) {
+      !/^(web\/(index\.html|app\.js)|(?:src|taf|audio|fixtures)\/(?:[\w-]+\/)*[\w-]+\.js)$/.test(path)) {
     res.writeHead(404).end(); return;
   }
   path = path.replace(/^taf\//, 'node_modules/@lowtolerance/taf/src/')
