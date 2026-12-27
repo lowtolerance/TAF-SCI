@@ -73,13 +73,23 @@ export function libraryBank(games) {
 }
 
 /** A TAF app: choose a game, play it, come back. With a single game it starts straight away. */
-export function createLibrary({ games, saves = 'saves' }) {
+export function createLibrary({ games, saves = 'saves', destination, fps }) {
   return async function library(ui) {
     let index = 0, message = '', guide = false;
+    // A destination only chooses a trusted row. Never append it to a path.
+    const path = destination ?? ui.services?.destination;
+    if (path != null && path !== '/sci' && path !== '/sci/library') {
+      const target = typeof path === 'string' &&
+        /^\/sci\/library\/([a-z0-9][a-z0-9_-]{0,63})$/.exec(path);
+      const matches = target ? games.filter(g =>
+        basename(g.dir).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') === target[1]) : [];
+      if (matches.length === 1) index = games.indexOf(matches[0]);
+      else message = 'Destination unavailable';
+    }
     const play = async game => {
       try {
         const result = await ui.push(createPlayer({
-          ...clean(game), files: readGame(game.dir), song: n => songId(n, games.indexOf(game)),
+          ...clean(game), fps, files: readGame(game.dir), song: n => songId(n, games.indexOf(game)),
           storage: fileStorage(join(resolve(saves), basename(game.dir).replace(/[^\w-]/g, '_'))),
         }), ui.services);
         return result.reason === 'error' ? `${game.name} stopped: ${result.error.message}` : '';
@@ -88,7 +98,7 @@ export function createLibrary({ games, saves = 'saves' }) {
         return `${game.name}: ${error.message}`;
       }
     };
-    if (games.length === 1) { message = await play(games[0]); if (!message) return; }
+    if (path == null && games.length === 1) { message = await play(games[0]); if (!message) return; }
     for (;;) {
       const { screen: s } = ui, bg = 1, room = Math.max(1, s.rows - 8);
       if (!fits(s)) {
