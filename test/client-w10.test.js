@@ -37,3 +37,29 @@ test('confirmed geometry and Sixel share one input reader and respect drain and 
   session.close();
   assert.equal(t.listenerCount('drain'), 0);
 });
+
+import { clientDiagnostics } from '@lowtolerance/taf/term/client';
+test('constrained Sixel falls back without output, diagnostics stay local and keys survive', async () => {
+  const t = new MemoryTransport({ caps: makeCaps('modern') });
+  const { session, services } = await openGameSession(t, { sixel: true, linkBytesPerSecond: 8, diagnostics: true });
+  try {
+    assert.equal(services.graphics.present(new Uint8Array(320 * 200)), false);
+    assert.equal(services.graphics.status, 'oversize');
+    assert.deepEqual(t.take(), []);
+    t.send('x');
+    assert.equal((await session.key()).ch, 'x');
+    const report = clientDiagnostics(session);
+    assert.equal(report.negotiation.queryBytes, 0);
+    assert.equal(report.effective.pointer, false);
+    assert.deepEqual(t.take(), []);
+  } finally { session.close(); }
+});
+
+test('reject invalid budgets before terminal negotiation', async () => {
+  const t = new MemoryTransport();
+  for (const rate of [0, -10, 1.5, NaN, Infinity]) {
+    await assert.rejects(openGameSession(t, { detect: true, linkBytesPerSecond: rate }), RangeError);
+  }
+  assert.deepEqual(t.take(), []);
+  assert.equal(t.listenerCount('data'), 0);
+});

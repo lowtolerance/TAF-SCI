@@ -6,11 +6,13 @@ import { graphicsMode } from '@lowtolerance/taf/term/bitmap';
 import { sixelOutput } from './sixel.js';
 import { W, H } from '../sci/surface.js';
 
-export async function openGameSession(terminal, { detect, ega, sixel, blocks, scale } = {}) {
+export async function openGameSession(terminal, { detect, ega, sixel, blocks, scale, linkBytesPerSecond, diagnostics = false } = {}) {
+  if (linkBytesPerSecond !== undefined && (!Number.isSafeInteger(linkBytesPerSecond) || linkBytesPerSecond < 1))
+    throw RangeError('Expected a positive whole number of bytes per second');
   if (detect === true && !ega) await detectClient(terminal, { allow: { sixel: true } });
   const { caps } = terminal;
   const classic = ega || caps.encoding === 'cp437' || caps.color === 16;
-  const session = new TerminalSession(terminal, { mouse: false });
+  const session = new TerminalSession(terminal, { mouse: false, linkBytesPerSecond, diagnostics });
   const services = classic ? { colors: 16, blocks: 'half' } : { blocks };
   const measured = graphicsMode(caps, 'sixel') === 'sixel';
   if (!classic && (measured || (sixel && !detect))) {
