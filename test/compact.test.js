@@ -63,7 +63,7 @@ test('39x15 and 40x14 pause the clock, keep both exits and discard hidden input'
   }
   const ui = display(40,15,[[39,15], 'enter', [40,14], 'f11', [40,15], 'enter', leave]);
   const { keys, times } = await play(ui);
-  assert.deepEqual(times, [0,100,100]); // 200ms in the guard, 100ms before it
+  assert.deepEqual(times, [0]); // resize and input alone no longer advance simulation time
   assert.deepEqual(keys, [13]);
 });
 

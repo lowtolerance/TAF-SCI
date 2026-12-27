@@ -1,28 +1,14 @@
-// Readers for SCI0 views (sprites), fonts and vector pictures.
+// SCI0 through SCI1.1 PC views, fonts and pictures.
 import { W, H } from './surface.js';
+import { readLoops, celBudget, checkSpan, readPalette, pictureHeader, readPictureCel } from './vga.js';
+export { readPalette };
 const u16 = (b, i) => b[i] | b[i + 1] << 8;
 const s8 = v => v << 24 >> 24;
 
-export function readView(b) {
-  const loops = [], mirror = u16(b, 2);
-  if (b[1] & 0x80 || b[0] > 32) throw new Error('Not an SCI0 EGA view');
-  for (let l = 0; l < b[0]; l++) {
-    const at = u16(b, 8 + 2 * l), cels = [], flip = !!(mirror >> l & 1);
-    for (let c = 0; c < u16(b, at); c++) {
-      let p = u16(b, at + 4 + 2 * c);
-      const w = u16(b, p), h = u16(b, p + 2), dx = s8(b[p + 4]), dy = s8(b[p + 5]), clear = b[p + 6];
-      const px = new Uint8Array(w * h);
-      p += 7;
-      for (let i = 0; i < px.length && p < b.length;) {
-        const run = b[p] >> 4, color = b[p++] & 15;
-        px.fill(color, i, Math.min(px.length, i += run));
-      }
-      if (flip) for (let y = 0; y < h; y++) px.subarray(y * w, y * w + w).reverse();
-      cels.push({ w, h, dx: flip ? -dx : dx, dy, clear, px });
-    }
-    loops.push(cels);
-  }
-  return loops;
+export function readView(b, { version, vga } = {}) {
+  const hasHeader = [14, 16].includes(u16(b, 0)) && b[12] >= 16 && b[13] >= 32;
+  const extended = version === 'sci11' || (!version && hasHeader);
+  return readLoops(b, { extended, vga: extended || (vga ?? (version === 'sci1' || !!(b[1] & 128))) });
 }
 
 export function readFont(b) {
@@ -51,14 +37,38 @@ const SPECKLE = (() => {
 })();
 
 /**
- * Run a picture's drawing commands. vis holds undithered color pairs (0xff = blank white),
- * which is what decides where a fill may spread. Coordinates are picture-relative (0-189).
+ * vis holds EGA color pairs or VGA indices. White (0xff) is the boundary
+ * check for blank pixels in both formats. Coordinates are picture-relative.
  */
-export function drawPicture(b, { vis, pri, ctl, touched }, daypart = 0) {
-  const TOP = 10, palettes = [0, 1, 2, 3].map(() => PALETTE.slice());
+export function drawPicture(b, { vis, pri, ctl, touched }, daypart = 0, options = {}) {
+  const { version, top: TOP = 10, overlay = false } = options;
+  const extended = u16(b, 0) === 0x26;
+  const vga = extended || (options.vga ?? (version === 'sci1' || version === 'sci11'));
+  const palettes = [0, 1, 2, 3].map(() => PALETTE.slice());
+  const charge = celBudget(), header = extended ? pictureHeader(b, charge) : null;
+  let palette = header?.palette, bands, work = 8 * 1024 * 1024;
   let color = 0, priority = -1, control = -1, showColor = true, pattern = 0, texture = 0, p = 0, x = 0, y = 0;
 
+  function bitmap({ w, h, px, clear }, left, top, layer) {
+    const mask = overlay ? clear : vga ? 255 : 15;
+    const depth = vga && layer >= 0;
+    for (let row = 0; row < h && top + TOP + row < H; row++)
+      for (let col = 0; col < w && left + col < W; col++) {
+        const index = px[row * w + col], i = (top + TOP + row) * W + left + col;
+        if (index === mask || (depth && pri[i] > layer)) continue;
+        if (depth) pri[i] = layer;
+        vis[i] = vga ? index : index * 17;
+        touched[i] = 1;
+      }
+  }
+
+  if (header) {
+    if (header.image) bitmap(header.image, 0, 0, overlay ? header.priority : 0);
+    p = header.vector;
+  }
+
   function plot(px, py) {
+    if (--work < 0) throw new Error('SCI picture drawing limit exceeded');
     if (px < 0 || px >= W || py < 0 || py >= H - TOP) return;
     const i = (py + TOP) * W + px;
     if (showColor) { vis[i] = color; touched[i] = 1; }
@@ -106,9 +116,9 @@ export function drawPicture(b, { vis, pri, ctl, touched }, daypart = 0) {
     }
   }
   const more = () => p < b.length && b[p] < 0xf0;
-  function absolute() { const hi = b[p++]; const ax = b[p++] | (hi & 0xf0) << 4, ay = b[p++] | (hi & 15) << 8; return [ax, ay]; }
+  function absolute() { checkSpan(b, p, 3, 'picture coordinate'); const hi = b[p++]; const ax = b[p++] | (hi & 0xf0) << 4, ay = b[p++] | (hi & 15) << 8; return [ax, ay]; }
   function near() { const v = b[p++], ax = v >> 4 & 7, ay = v & 7; return [x + (v & 128 ? -ax : ax), y + (v & 8 ? -ay : ay)]; }
-  function medium() { const v = b[p++]; const ny = y + (v & 128 ? -(v & 127) : v); return [x + s8(b[p++]), ny]; }
+  function medium() { checkSpan(b, p, 2, 'picture delta'); const v = b[p++]; const ny = y + (v & 128 ? -(v & 127) : v); return [x + s8(b[p++]), ny]; }
   const speck = () => { if (pattern & 32) texture = b[p++] >> 1 & 127; };
   const lines = step => { [x, y] = absolute(); while (more()) line(...step()); };
   const dabs = step => { speck(); [x, y] = absolute(); brush(); while (more()) { speck(); [x, y] = step(); brush(); } };
@@ -118,7 +128,7 @@ export function drawPicture(b, { vis, pri, ctl, touched }, daypart = 0) {
     switch (op) {
       case 0xf0: {
         const code = b[p++], set = Math.floor(code / 40) || daypart;
-        color = palettes[set & 3][code % 40]; showColor = true;
+        color = vga ? code : palettes[set & 3][code % 40]; showColor = true;
         break;
       }
       case 0xf1: showColor = false; break;
@@ -136,15 +146,42 @@ export function drawPicture(b, { vis, pri, ctl, touched }, daypart = 0) {
       case 0xfd: dabs(medium); break;
       case 0xfe: {
         const sub = b[p++];
-        if (sub === 0) while (more()) { const i = b[p++], c = b[p++]; palettes[Math.floor(i / 40) & 3][i % 40] = c; }
+        if (sub === (vga ? 1 : 7)) {
+          const [left, top] = absolute();
+          checkSpan(b, p, 2, 'embedded cel length');
+          const len = u16(b, p);
+          p += 2;
+          checkSpan(b, p, len, 'embedded cel');
+          const image = readPictureCel(b.subarray(p, p + len), 0, charge, vga);
+          bitmap(image, left, top, overlay && options.era !== 'early' ? priority : 0);
+          p += len;
+        } else if (sub === (vga ? 4 : 8)) {
+          checkSpan(b, p, 14, 'picture priorities');
+          bands = Array.from(b.subarray(p, p + 14));
+          p += 14;
+        } else if (vga && sub === 3) {
+          checkSpan(b, p, 4, 'priority range');
+          const start = u16(b, p), end = u16(b, p + 2);
+          if (end <= start) throw new Error('Invalid SCI priority range');
+          bands = Array.from({ length: 14 }, (_, i) => start + Math.ceil(i * (end - start) / 14));
+          p += 4;
+        } else if (vga && sub === 2) {
+          palette = Object.assign(palette ?? new Array(256), readPalette(b, p, true));
+          p += 1284;
+        } else if (vga && sub === 0) {
+          while (more()) p++; // unused palette mapping
+        } else if (vga) throw new Error('Unknown VGA picture subcommand ' + sub);
+        else if (sub === 0) while (more()) { const i = b[p++], c = b[p++]; palettes[Math.floor(i / 40) & 3][i % 40] = c; }
         else if (sub === 1) { const i = b[p++] & 3; for (let k = 0; k < 40; k++) palettes[i][k] = b[p++]; }
         else if (sub === 2) p += 41; // monochrome tables
         else if (sub < 7) while (more()) p++;
-        else throw new Error('Picture uses SCI01 commands');
+        else throw new Error('Unknown EGA picture subcommand ' + sub);
         break;
       }
-      case 0xff: return;
+      case 0xff: return { palette, bands: header?.bands ?? bands };
       default: break; // stray data between commands
     }
+    if (p > b.length) throw new Error('Truncated SCI picture command');
   }
+  return { palette, bands: header?.bands ?? bands };
 }

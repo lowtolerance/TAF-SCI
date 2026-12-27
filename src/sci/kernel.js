@@ -1,10 +1,13 @@
-// The SCI0 kernel: what game scripts can ask the interpreter to do.
+// The SCI kernel: what game scripts can ask the interpreter to do.
 import { W, H, clip } from './surface.js';
+import { laterKernel } from './later-kernel.js';
+import { scaleCel, scaledCel } from './scaling.js';
 import { signed } from './vm.js';
 
 const RAD = Math.PI / 180;
 export const BANDS = { top: 42, bottom: 190 };
 export function priorityAt(y, bands = BANDS) {
+  if (Array.isArray(bands)) return bands.reduce((n, boundary) => n + (y >= boundary), 0);
   return y < bands.top ? 0 : Math.max(0, Math.min(14, 1 + Math.floor((y - bands.top) * 14 / (bands.bottom - bands.top))));
 }
 // Signal bits on every animated object.
@@ -20,7 +23,7 @@ export function createKernel(e) {
     return out;
   };
   const values = l => list(l).map(n => heap.r16(n + 6));
-  const hunk = value => { do e.nextHunk = e.nextHunk % 0x3ff + 1; while (e.hunk.has(e.nextHunk)); e.hunk.set(e.nextHunk, value); return e.nextHunk; };
+  const hunk = value => { if (e.hunk.size >= 1023) throw Error('SCI handle table full'); do e.nextHunk = e.nextHunk % 0x3ff + 1; while (e.hunk.has(e.nextHunk)); e.hunk.set(e.nextHunk, value); return e.nextHunk; };
 
   // ---- sprites ----
   const celOf = o => {
@@ -29,7 +32,7 @@ export function createKernel(e) {
     if (vm.get(o, 'loop') >= view.length) vm.set(o, 'loop', 0);
     const loop = view[vm.get(o, 'loop')];
     if (vm.get(o, 'cel') >= loop.length) vm.set(o, 'cel', 0);
-    return loop[vm.get(o, 'cel')];
+    return scaledCel(vm, o, loop[vm.get(o, 'cel')]);
   };
   const place = (o, cel) => {
     const left = vm.gets(o, 'x') + cel.dx - (cel.w >> 1), bottom = vm.gets(o, 'y') - vm.gets(o, 'z') + cel.dy + 1;
@@ -95,9 +98,9 @@ export function createKernel(e) {
           if (signal & HIDE) signal |= REMOVED;
           else {
             signal &= ~REMOVED;
-            if (!(signal & KEEP)) { vm.set(o, 'underBits', hunk(s.save({ ...r, y: r.y + 10 }))); drawn.push(o); }
-            if (r.y >= 0) s.cel(cel, r.x, r.y + 10, priority); // sprites never cover the status line
-            else if (cel.h + r.y > 0) s.cel({ ...cel, h: cel.h + r.y, px: cel.px.subarray(-r.y * cel.w) }, r.x, 10, priority);
+            if (!(signal & KEEP)) { vm.set(o, 'underBits', hunk(s.save({ ...r, y: r.y + ui.pic.y }))); drawn.push(o); }
+            if (r.y >= 0) s.cel(cel, r.x, r.y + ui.pic.y, priority); // sprites never cover the status line
+            else if (cel.h + r.y > 0) s.cel({ ...cel, h: cel.h + r.y, px: cel.px.subarray(-r.y * cel.w) }, r.x, ui.pic.y, priority);
             if (vm.has(o, 'lsTop')) setRect(o, 'ls', r);
           }
         }
@@ -124,19 +127,20 @@ export function createKernel(e) {
 
   // ---- movement ----
   const onControl = (map, r) => {
-    r = clip({ ...r, y: r.y + 10 });
+    r = clip({ ...r, y: r.y + ui.pic.y });
     const m = map & 4 ? s.ctl : map & 2 ? s.pri : s.vis;
     let bits = 0;
     for (let y = r.y; y < r.y + r.h; y++) for (let i = y * W + r.x, end = i + r.w; i < end; i++) bits |= 1 << m[i];
     return bits & 0xffff;
   };
   const touches = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  function canBeHere(o, cast) {
+  function blocker(o, cast) {
     const r = getRect(o, 'br'), signal = vm.get(o, 'signal');
-    if (onControl(4, r) & vm.get(o, 'illegalBits')) return 0;
+    const bits = onControl(4, r) & vm.get(o, 'illegalBits');
+    if (bits) return bits;
     if (cast && !(signal & (IGNORE | REMOVED))) for (const other of values(cast))
-      if (other !== o && vm.isObject(other) && !(vm.get(other, 'signal') & (IGNORE | REMOVED | DISPOSE)) && touches(r, getRect(other, 'br'))) return 0;
-    return 1;
+      if (other !== o && vm.isObject(other) && !(vm.get(other, 'signal') & (IGNORE | REMOVED | DISPOSE)) && touches(r, getRect(other, 'br'))) return other;
+    return 0;
   }
 
   // Bresenham over whole steps. The longer axis (in steps) always moves a full step.
@@ -163,7 +167,7 @@ export function createKernel(e) {
     // Some games count moveSpeed cycles in their scripts, others leave it to us.
     const count = vm.get(mover, 'b-moveCnt');
     if (e.moveCount.mover === mover && count === e.moveCount.value + 1) e.scriptCounts = true;
-    if (!e.scriptCounts) {
+    if (!e.scriptCounts && e.dialect !== 'sci11') {
       const next = count + 1 > vm.get(client, 'moveSpeed') ? 0 : count + 1;
       vm.set(mover, 'b-moveCnt', next);
       e.moveCount = { mover, value: next };
@@ -181,8 +185,18 @@ export function createKernel(e) {
       else { di += vm.gets(mover, 'b-i2'); if (xAxis) y += vm.gets(mover, 'b-incr'); else x += vm.gets(mover, 'b-incr'); }
       vm.set(mover, 'b-di', di);
     }
+    if (['sci1', 'sci11'].includes(e.dialect)) {
+      vm.set(mover, 'xLast', x0);
+      vm.set(mover, 'yLast', y0);
+    }
     vm.set(client, 'x', x); vm.set(client, 'y', y);
-    if (yield* vm.invoke(client, 'canBeHere')) return 1;
+    const cant = e.dialect !== 'sci0' && vm.sel('cantBeHere') >= 0;
+    const result = yield* vm.invoke(client, cant ? 'cantBeHere' : 'canBeHere');
+    if (cant ? !result : result) {
+      if (x === tx && y === ty && ['sci1', 'sci11'].includes(e.dialect) && vm.method(mover, vm.sel('moveDone')))
+        yield* vm.invoke(mover, 'moveDone');
+      return 1;
+    }
     vm.set(client, 'x', x0); vm.set(client, 'y', y0);
     names.forEach((n, i) => vm.set(mover, n, before[i]));
     baseSetter(client);
@@ -234,7 +248,7 @@ export function createKernel(e) {
     while (i < args.length) switch (args[i++]) {
       case 100: x = signed(args[i++]); y = signed(args[i++]); break;
       case 101: align = signed(args[i++]); break;
-      case 102: fg = args[i++] & 15; break;
+      case 102: fg = args[i++] & s.white; break;
       case 103: bg = signed(args[i++]); break;
       case 104: gray = !!args[i++]; break;
       case 105: font = args[i++]; break;
@@ -249,7 +263,7 @@ export function createKernel(e) {
     if (y + size.h > p.h) y = Math.max(0, p.h - size.h);
     const r = { x: x + p.x, y: y + p.y, w, h: size.h };
     const handle = save ? hunk(s.save(r)) : undefined;
-    if (bg >= 0) s.fill(r, bg & 15);
+    if (bg >= 0) s.fill(r, bg & s.white);
     ui.box(content, r.x, r.y, w, font, fg, { align, gray, max: width });
     p.cx = x + size.w; p.cy = y;
     return handle;
@@ -258,13 +272,13 @@ export function createKernel(e) {
   function graph(args) {
     const [sub, ...a] = args, v = a.map(signed), rect = () => ({ x: v[1] + ui.port.x, y: v[0] + ui.port.y, w: v[3] - v[1], h: v[2] - v[0] });
     switch (sub) {
-      case 2: return 16;
-      case 4: s.line(v[1] + ui.port.x, v[0] + ui.port.y, v[3] + ui.port.x, v[2] + ui.port.y, v[4] & 15, v[5] ?? -1, v[6] ?? -1); return;
+      case 2: return s.white + 1;
+      case 4: s.line(v[1] + ui.port.x, v[0] + ui.port.y, v[3] + ui.port.x, v[2] + ui.port.y, v[4] & s.white, v[5] ?? -1, v[6] ?? -1); return;
       case 7: return hunk(s.save(rect()));
       case 8: { const saved = e.hunk.get(a[0]); if (saved?.vis) s.restore(saved); e.hunk.delete(a[0]); return; }
       case 9: s.fill(rect(), ui.port.bg); return;
       case 10: s.fill(rect(), ui.port.fg); return;
-      case 11: s.fill(rect(), v[4] & 1 ? v[5] & 15 : -1, v[4] & 2 ? v[6] ?? -1 : -1, v[4] & 4 ? v[7] ?? -1 : -1); return;
+      case 11: s.fill(rect(), v[4] & 1 ? v[5] & s.white : -1, v[4] & 2 ? v[6] ?? -1 : -1, v[4] & 4 ? v[7] ?? -1 : -1); return;
       case 12: e.showMap = { 2: 'pri', 4: 'ctl' }[a[4]] ?? 'vis'; s.version++; return;
       case 14: e.bands = { top: v[0], bottom: v[1] }; return;
       default: return;
@@ -273,6 +287,7 @@ export function createKernel(e) {
 
   function* getEvent([mask, event]) {
     if (!e.events.some(ev => ev.type & mask)) yield* e.pollPause();
+    if (!(mask & 0x8000)) while (e.events.length && !(e.events[0].type & mask) && e.events[0].type === 2) e.events.shift();
     const at = e.events.findIndex(ev => ev.type & mask);
     const ev = at < 0 ? null : e.events[at];
     if (ev && !(mask & 0x8000)) e.events.splice(at, 1);
@@ -327,16 +342,47 @@ export function createKernel(e) {
     0x0e: ([obj]) => { const v = e.view(vm.get(obj, 'view')); return v ? (v[vm.get(obj, 'loop')] ?? v[0]).length : 0; },
     0x0f: ([view, loop, cel]) => e.cel(view, loop, cel)?.w ?? 0,
     0x10: ([view, loop, cel]) => e.cel(view, loop, cel)?.h ?? 0,
-    0x11: ([view, loop, cel, x, y, priority = 0xffff]) => { const c = e.cel(view, loop, cel); if (c) s.cel(c, signed(x) + ui.port.x, signed(y) + ui.port.y, signed(priority)); },
-    0x12: ([cast]) => {
+    0x11: ([view, loop, cel, x, y, priority = 0xffff, sx, sy]) => {
+      let c = e.cel(view, loop, cel);
+      if (sy !== undefined && sx && e.dialect === 'sci11') c = scaleCel(c, sx, sy);
+      if (c) s.cel(c, signed(x) + ui.port.x, signed(y) + ui.port.y, signed(priority));
+    },
+    0x12: ([cast, ...extra]) => {
       ui.lift();
-      for (const o of byDepth(values(cast))) { const cel = celOf(o); if (cel) { const r = place(o, cel); s.cel(cel, r.x, r.y + 10, signed(vm.get(o, 'priority')) < 0 ? priorityAt(vm.gets(o, 'y'), e.bands) : priorityOf(o)); } }
+      if (extra.length === 6) {
+        const [loop, index, x, y, priority, control] = extra.map(signed);
+        const c = e.cel(cast, loop, index);
+        if (c) {
+          const left = ui.pic.x + x + c.dx - (c.w >> 1), top = ui.pic.y + y + c.dy - c.h + 1;
+          const depth = priority < 0 ? priorityAt(y, e.bands) : priority;
+          s.cel(c, left, top, depth);
+          if (control >= 0) s.fill({ x: left, y: top, w: c.w, h: c.h }, -1, -1, control);
+        }
+      } else for (const o of byDepth(values(cast))) {
+        const cel = celOf(o);
+        if (!cel) continue;
+        const r = place(o, cel);
+        const depth = vm.gets(o, 'priority') < 0 ? priorityAt(vm.gets(o, 'y'), e.bands) : priorityOf(o);
+        s.cel(cel, r.x + ui.pic.x, r.y + ui.pic.y, depth);
+      }
       ui.drop();
     },
-    0x13: ([top, left, bottom, right, title, type, priority, fg, bg]) =>
-      ui.open(signed(top), signed(left), signed(bottom), signed(right), title ? text(title) : '', type, signed(priority), fg, bg),
+    0x13: args => {
+      const [top, left, bottom, right] = args.map(signed);
+      const bounds = args.length >= 13 ? args.slice(4, 8).map(signed) : undefined;
+      const [title, type, priority = -1, fg = 0, bg = s.white] = args.slice(bounds ? 8 : 4);
+      return ui.open(top, left, bottom, right, title ? text(title) : '', type, signed(priority), fg, bg, bounds);
+    },
     0x14: () => ui.port.id,
-    0x15: ([port]) => { ui.port = ui.ports.get(port) ?? ui.wm; },
+    0x15: args => {
+      if (args.length < 6) { ui.port = ui.ports.get(args[0]) ?? ui.wm; return; }
+      const [top, left, bottom, right, y, x] = args.map(signed);
+      if (bottom > top && right > left && y >= 0 && y < H) {
+        Object.assign(ui.pic, { x, y, w: right - left, h: bottom - top });
+        e.graphics.top = y;
+        if (args.length > 6) e.bands = { top: 42, bottom: bottom - top };
+      }
+    },
     0x16: ([port]) => ui.close(port),
     0x17: ([control]) => ui.draw(control),
     0x18: ([control]) => ui.hilite(control),
@@ -357,7 +403,7 @@ export function createKernel(e) {
     0x20: ([on]) => { ui.menuOn = !!on; if (on) ui.drawBar(); else ui.status(null); },
     0x21: ([event]) => ui.select(event),
     0x22: ([title, content]) => ui.addMenu(text(title), text(content)),
-    0x23: ([line, fg = 0, bg = 15]) => ui.status(line ? text(line) : null, fg, bg),
+    0x23: ([line, fg = 0, bg = s.white]) => ui.status(line ? text(line) : null, fg, bg),
     0x24: function* ([line, event]) {
       const r = parser.parse(heap.string(line));
       vm.set(event, 'claimed', +!r.ok);
@@ -372,10 +418,10 @@ export function createKernel(e) {
       parser.synonyms.clear();
       for (const region of values(regions)) for (const [from, to] of vm.scripts.get(vm.get(region, 'number'))?.synonyms ?? []) parser.synonyms.set(from, to);
     },
-    0x27: () => +e.mouse.present,
+    0x27: () => +(e.mouse.present || e.virtualMouse === true),
     0x28: ([cursor, visible]) => { e.cursor = visible === 0 ? null : cursor; },
     0x29: ([name, mode = 0]) => e.files.open(heap.string(name), mode),
-    0x2a: ([handle, data]) => e.files.write(handle, heap.string(data)),
+    0x2a: ([handle, data]) => { e.files.write(handle, heap.string(data), true); },
     0x2b: ([dest, max, handle]) => { const line = e.files.line(handle, max); heap.put(dest, line ?? ''); return line === null ? 0 : dest; },
     0x2c: ([handle]) => e.files.close(handle),
     0x2d: ([game, slot, description, version]) => e.save(heap.string(game), slot, heap.string(description), version ? heap.string(version) : ''),
@@ -414,6 +460,8 @@ export function createKernel(e) {
     0x46: ([kind]) => {
       if (!kind) return e.clockTick();
       const d = e.clock.date();
+      if (e.dialect !== 'sci0' && kind === 2) return d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1;
+      if (e.dialect !== 'sci0' && kind === 3) return (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
       return (d.getHours() % 12 || 12) << 12 | d.getMinutes() << 6 | d.getSeconds();
     },
     0x47: ([a]) => a + heap.string(a).length,
@@ -436,8 +484,11 @@ export function createKernel(e) {
       const loop = a > 314 || a < 45 ? 3 : a < 135 ? 0 : a < 225 ? 2 : 1;
       if (loop < loops && (loops >= 4 || loop < 2)) vm.set(obj, 'loop', loop);
     },
-    0x51: ([obj, cast = 0]) => canBeHere(obj, cast),
-    0x52: ([map, x, y, x2, y2]) => onControl(map, { x: signed(x), y: signed(y), w: x2 === undefined ? 1 : signed(x2) - signed(x), h: y2 === undefined ? 1 : signed(y2) - signed(y) }),
+    0x51: ([obj, cast = 0]) => e.dialect !== 'sci0' && vm.sel('cantBeHere') >= 0 ? blocker(obj, cast) : +!blocker(obj, cast),
+    0x52: args => {
+      const [map, x, y, x2, y2] = args.length % 2 ? args : [4, ...args];
+      return onControl(map, { x: signed(x), y: signed(y), w: x2 === undefined ? 1 : signed(x2) - signed(x), h: y2 === undefined ? 1 : signed(y2) - signed(y) });
+    },
     0x53: ([mover, scale = 1]) => initBresen(mover, scale),
     0x54: ([mover]) => doBresen(mover),
     0x55: ([avoider]) => doAvoider(avoider),
@@ -512,6 +563,6 @@ export function createKernel(e) {
     if (best) { vm.set(mover, 'xStep', best.vx); vm.set(mover, 'yStep', best.vy); }
   }
 
-  vm.kernel = Object.assign([], K);
+  vm.kernel = e.dialect && e.dialect !== 'sci0' ? laterKernel(e, K, hunk, values) : Object.assign([], K);
   return { animate, priorityAt };
 }

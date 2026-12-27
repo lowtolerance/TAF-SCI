@@ -10,7 +10,7 @@ export class Ui {
     this.menus = [];
     this.menuOn = false;
     // Two built-in ports: the whole screen below the menu bar, and the picture.
-    const port = () => ({ id: this.heap.alloc(4), x: 0, y: 10, w: W, h: H - 10, cx: 0, cy: 0, fg: 0, bg: 15, font: 0 });
+    const port = () => ({ id: this.heap.alloc(4), x: 0, y: 10, w: W, h: H - 10, cx: 0, cy: 0, fg: 0, bg: this.s.white, font: 0 });
     this.wm = port();
     this.pic = port();
     this.ports = new Map([[this.wm.id, this.wm], [this.pic.id, this.pic]]);
@@ -45,14 +45,62 @@ export class Ui {
     }
     return lines;
   }
+  // SCI1.1 embeds switches into message strings. Wrap the visible glyphs
+  // together so a color change does not split a word or a terminal line.
+  #styled(text, number, color, max) {
+    if (this.e.dialect !== 'sci11' || !text.includes('|')) return;
+    const initial = this.font(number), rows = [];
+    let font = initial, ink = color, row = [], width = 0, space = -1;
+    function finish(count = row.length, gap = 0) {
+      const styles = row.slice(0, count);
+      rows.push({ styles, text: styles.map(c => c.ch).join(''),
+        height: styles.reduce((h, c) => Math.max(h, c.font.height), initial.height),
+        width: styles.reduce((w, c) => w + c.w, 0) });
+      row = row.slice(count + gap);
+      width = row.reduce((w, c) => w + c.w, 0);
+      space = -1;
+    }
+    for (const [ch, kind, index] of text.matchAll(/\|([cf])(\d*)\||\|r\||\r\n|[\s\S]/g)) {
+      if (kind === 'c') { ink = index === '' ? color : this.colors?.[+index] ?? ink; continue; }
+      if (kind === 'f') {
+        if (index === '') font = initial;
+        else if (this.textFonts?.[+index] !== undefined) font = this.font(this.textFonts[+index]);
+        continue;
+      }
+      if (ch === '|r|') continue;
+      if (ch[0] === '\r' || ch === '\n') { finish(); continue; }
+      const w = font.get(ch.charCodeAt(0)).w;
+      if (max > 0 && width + w > max && row.length) {
+        if (ch === ' ') { finish(); continue; }
+        if (space > 0) finish(space, 1);
+        if (width + w > max && row.length) finish();
+      }
+      if (ch === ' ') space = row.length;
+      row.push({ ch, font, ink, w });
+      width += w;
+    }
+    finish();
+    return rows;
+  }
   size(text, fontNumber, max) {
     if (!text) return { w: 0, h: 0 };
+    const styled = this.#styled(text, fontNumber, 0, max);
+    if (styled) return styled.reduce(({w,h}, line) => ({ w: Math.max(w, line.width), h: h + line.height }), { w:0, h:0 });
     const font = this.font(fontNumber), lines = this.wrap(text, font, max);
     return { w: Math.max(...lines.map(l => this.width(l, font))), h: lines.length * font.height };
   }
   /** Draw wrapped text at a screen position. align: 0 left, 1 center, -1 right. */
   box(text, x, y, w, fontNumber, color, { align = 0, gray = false, max = w } = {}) {
     const font = this.font(fontNumber);
+    const styled = this.#styled(text, fontNumber, color, max);
+    if (styled) {
+      for (const line of styled) {
+        const left = align === 1 ? x + (w - line.width >> 1) : align === -1 ? x + w - line.width : x;
+        this.s.text(line.text, left, y, font, color, { gray, align, styles: line.styles });
+        y += line.height;
+      }
+      return;
+    }
     for (const line of this.wrap(text, font, max)) {
       const lw = this.width(line, font);
       this.s.text(line, align === 1 ? x + (w - lw >> 1) : align === -1 ? x + w - lw : x, y, font, color, { gray, align });
@@ -69,13 +117,17 @@ export class Ui {
     for (const w of this.windows) { w.under = this.s.save(w.outer); this.s.restore(w.over); w.over = null; }
   }
 
-  open(top, left, bottom, right, title, type, priority, fg, bg) {
+  open(top, left, bottom, right, title, type, priority, fg, bg, bounds) {
     let x = left + this.wm.x, y = top + this.wm.y;
     const w = right - left, h = bottom - top;
     const frame = !(type & 2) && !(type & 0x80) && type !== 8, bar = type & 4 ? 10 : 0;
     x = Math.max(1, Math.min(x, W - w - 2)); y = Math.max(bar + 1, Math.min(y, H - h - 2));
-    const outer = frame ? { x: x - 1, y: y - 1 - bar, w: w + 3, h: h + 3 + bar } : { x, y: y - bar, w, h: h + bar };
-    const win = { id: this.heap.alloc(4), x, y, w, h, cx: 0, cy: 0, fg: fg & 15, bg: bg & 15, font: 0, outer, under: this.s.save(outer) };
+    let outer = frame ? { x: x - 1, y: y - 1 - bar, w: w + 3, h: h + 3 + bar } : { x, y: y - bar, w, h: h + bar };
+    if (bounds) {
+      const [t, l, b, r] = bounds;
+      if (r > l && b > t) outer = { x: l + this.wm.x, y: t + this.wm.y, w: r - l, h: b - t };
+    }
+    const win = { id: this.heap.alloc(4), x, y, w, h, cx: 0, cy: 0, fg: fg & this.s.white, bg: bg & this.s.white, font: 0, outer, under: this.s.save(outer) };
     if (!win.id) win.id = this.wm.id;
     const pri = priority < 0 ? -1 : priority & 15;
     if (!(type & 0x80) && type !== 8) {
@@ -89,7 +141,7 @@ export class Ui {
       if (bar) {
         this.s.fill({ x, y: y - bar, w, h: bar }, 8, pri);
         if (frame) this.s.fill({ x, y: y - 1, w, h: 1 }, 0, pri);
-        this.box(title, x, y - bar + 1, w, 0, 15, { align: 1, max: 0 });
+        this.box(title, x, y - bar + 1, w, 0, this.s.white, { align: 1, max: 0 });
       }
       this.s.fill({ x, y, w, h }, type & 1 ? -1 : win.bg, pri);
     }
@@ -195,7 +247,7 @@ export class Ui {
   }
 
   // ---- menus and status line ----
-  status(text, fg = 0, bg = 15) {
+  status(text, fg = 0, bg = this.s.white) {
     this.s.fill({ x: 0, y: 0, w: W, h: 10 }, text === null ? 0 : bg);
     if (text) this.box(text, 0, 1, W, 0, fg, { max: 0 });
   }
@@ -221,11 +273,11 @@ export class Ui {
   item(id) { return this.menus[(id >> 8) - 1]?.items[(id & 255) - 1]; }
   titles() { let x = 7; const font = this.font(0); return this.menus.map(m => { const w = this.width(m.title, font), r = { x, w }; x += w; return r; }); }
   drawBar(open = -1) {
-    this.s.fill({ x: 0, y: 0, w: W, h: 10 }, 15);
+    this.s.fill({ x: 0, y: 0, w: W, h: 10 }, this.s.white);
     this.titles().forEach((t, i) => {
       // The first menu is Sierra's logo character, which may be missing from a font.
       this.box(this.menus[i].title, t.x, 1, t.w, 0, 0, { max: 0 });
-      if (i === open) this.s.invert({ x: t.x, y: 1, w: t.w, h: 8 }, 0, 15);
+      if (i === open) this.s.invert({ x: t.x, y: 1, w: t.w, h: 8 }, 0, this.s.white);
     });
   }
 
@@ -267,14 +319,14 @@ export class Ui {
     const w = label + hint + 24, x = Math.min(this.titles()[m].x, W - w - 2), h = items.length * row + 2;
     const outer = { x: x - 1, y: 9, w: w + 3, h: h + 3 }, under = this.s.save(outer);
     this.s.fill({ x, y: 10, w: w + 2, h: h + 2 }, 0);
-    this.s.fill({ x, y: 10, w, h }, 15);
+    this.s.fill({ x, y: 10, w, h }, this.s.white);
     this.s.frame({ x: x - 1, y: 9, w: w + 2, h: h + 2 }, 0);
     items.forEach((it, i) => {
       const y = 11 + i * row;
       if (it.separator) return this.s.fill({ x, y: y + (row >> 1), w, h: 1 }, 8);
       this.box(it.text, x + 6, y, w, 0, 0, { max: 0, gray: !it.enabled });
       this.box(it.hint, x + 6, y, w - 12, 0, 0, { align: -1, max: 0, gray: !it.enabled });
-      if (i === current) this.s.invert({ x, y, w, h: row }, 0, 15);
+      if (i === current) this.s.invert({ x, y, w, h: row }, 0, this.s.white);
     });
     return under;
   }
