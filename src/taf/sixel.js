@@ -1,4 +1,5 @@
 // Real pixels for terminals that support Sixel graphics.
+import { capabilitiesFor } from '@lowtolerance/taf/term/client';
 import { EGA, W, H } from '../sci/surface.js';
 
 const PALETTE = EGA.map(([r, g, b], i) => `#${i};2;${[r, g, b].map(v => Math.round(v / 2.55)).join(';')}`).join('');
@@ -37,21 +38,22 @@ export function encodeSixel(map, scale = 2) {
  * Send frames through a session's host-only output. A frame is skipped while the line is
  * still busy with the last one, so a slow caller sees fewer frames instead of a growing queue.
  */
-export function sixelOutput(session, transport, { scale = 2 } = {}) {
-  let busy = false, status = 'ready';
-  const write = transport.write;
-  transport.write = function (bytes) { const ok = write.call(this, bytes); if (ok === false) busy = true; return ok; };
-  transport.on('drain', () => { busy = false; });
+export function sixelOutput(session, transport, { scale = 2, fit = () => scale } = {}) {
+  let status = 'ready';
   return {
     get status() { return status; },
     present(map) {
-      if (busy || session.closed) { status = session.closed ? 'closed' : 'busy'; return false; }
-      let bytes;
-      for (let s = scale; s >= 1; s--) { bytes = Buffer.from('\x1b[H' + encodeSixel(map, s), 'latin1'); if (bytes.length <= 60000) break; }
-      if (bytes.length > 60000) { status = 'oversize'; return false; }
-      status = 'ready';
-      session.control(bytes);
-      return true;
+      if (session.closed) { status = 'closed'; return false; }
+      if (capabilitiesFor(session).linkQuality === 'blocked') { status = 'busy'; return false; }
+      if (session.bitmapReady) {
+        for (let s = fit(); s >= 1; s--) {
+          const bytes = Buffer.from('\x1b[H' + encodeSixel(map, s), 'latin1');
+          if (bytes.length <= 60000 && session.tryBitmap(bytes)) { status = 'ready'; return true; }
+        }
+      }
+      // The caller already uses this status to repaint from a clean cell buffer.
+      status = 'oversize';
+      return false;
     },
   };
 }

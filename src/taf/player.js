@@ -31,7 +31,8 @@ export async function playSession(ui, start, { glyphs, clock = systemClock, fps 
   let held = 0;
   const engine = start({ now: () => clock.now() - held, date: () => clock.date() });
   const cells = new CellRenderer(), { colors } = ui.services, now = () => performance.now();
-  let graphics = ui.services.graphics;
+  const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
+  let graphics = classic ? undefined : ui.services.graphics;
   let blocks = BLOCKS.includes(ui.services.blocks) ? ui.services.blocks : 'half';
   const pointer = { on: false, x: 160, y: 100 };
   let shown = -1, force = true, next = 0, failure = null;
@@ -48,7 +49,7 @@ export async function playSession(ui, start, { glyphs, clock = systemClock, fps 
       s.invalidate();
       if (!fits(s)) return false;
     }
-    const at = cells.draw(s, frame, { exact: colors === 16, blocks, glyphs, footer: true });
+    const at = cells.draw(s, frame, { exact: classic, blocks, glyphs, footer: true });
     if (pointer.on) {
       const x = at.x + Math.min(at.w - 1, Math.floor(pointer.x * at.w / W));
       const y = at.y + Math.min(at.h - 1, Math.floor(pointer.y * at.h / H));
@@ -89,7 +90,8 @@ export async function playSession(ui, start, { glyphs, clock = systemClock, fps 
     if ((force || engine.surface.version !== shown) && t >= next) {
       const version = engine.surface.version;
       if (paint()) { shown = version; force = false; }
-      next = t + 1000 / fps;
+      const cap = ui.capabilities?.maxFPS;
+      next = t + 1000 / (cap > 0 ? Math.min(cap, fps) : fps);
     }
     if (!graphics && !fits(ui.screen)) continue;
     if (force || engine.surface.version !== shown) wait = Math.min(wait, Math.max(1, Math.ceil(next - now())));
