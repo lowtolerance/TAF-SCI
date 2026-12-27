@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { captureApp, createTestClock } from '@lowtolerance/taf/testing';
 import { Screen } from '@lowtolerance/taf/term/screen';
 import { adventure, Engine, createPlayer, createRecording, findGames, readGame, libraryBank,
-  createCanvasOutput, CellRenderer, encodeSixel, memoryStorage } from '../src/index.js';
+  createCanvasOutput, CellRenderer, encodeSixel, sixelOutput, memoryStorage } from '../src/index.js';
 import { createDisplay } from '../src/taf/display.js';
 import { priorityAt } from '../src/sci/kernel.js';
 
@@ -162,4 +163,90 @@ test('SCI1 kernel table supports list, memory, file and resource operations', ()
   k[0x2f]([list]);
   k[0x72]([3, p]);
   assert.equal(h.used.has(p), false);
+});
+
+test('early SCI1 mask cursors have a hotspot, transparent pixels and no side effects on the scene', () => {
+  const files = new Map(games[1][1]);
+  const mask = new Uint8Array(68);
+  mask[0] = 3; mask[2] = 4;
+  mask.fill(255, 4, 36);
+  mask[5] = 0xbf; mask[37] = 0x40;
+  files.set('cursor.001', Uint8Array.of(136, 0, ...mask));
+  const { e } = launch(files, { era: 'early' });
+  e.mouse.present = true;
+  const k = e.vm.kernel, original = e.frame().vis.slice();
+  k[0x28]([1, 1, 103, 104]);
+  const next = e.frame().vis;
+  assert.equal(next[32100], original[32100]);
+  assert.equal(next[32101], 255);
+  k[0x28]([1, 0]);
+  assert.deepEqual(e.frame().vis, original);
+});
+
+test('SCI1.1 text colors and fonts preserve wrapping, alignment and terminal glyphs', () => {
+  const { e } = launch(games[2][1]);
+  const k = e.vm.kernel;
+  k[0x81]([207]);
+  k[0x82]([0]);
+  const label = 'A |c0|S|f0|T|c|AR|f|';
+  assert.deepEqual(e.ui.size(label, 0, 24), { w: 24, h: 16 });
+  e.ui.box(label, 0, 60, 36, 0, 15);
+  const glyphs = e.frame().glyphs.filter(g => g.y === 60);
+  assert.equal(glyphs.map(g => g.ch).join(''), 'A STAR');
+  assert.deepEqual(glyphs.map(g => g.fg), [15,15,207,207,15,15]);
+  assert.equal(new Set(glyphs.map(g => g.line)).size, 1);
+});
+
+test('SCI1.1 uses extended window arguments, implicit control masks and a wrapping tick clock', () => {
+  const { e } = launch(games[2][1]);
+  const k = e.vm.kernel;
+  const win = k[0x13]([20,20,50,70, 18,18,52,72, 0,2,0xffff,196,213]);
+  assert.equal(e.ui.port.fg, 196);
+  assert.equal(e.ui.port.bg, 213);
+  assert.deepEqual(e.ui.port.outer, {x:18,y:28,w:54,h:34});
+  k[0x16]([win]);
+  assert.equal(k[0x4e]([270,156]), 1 << 4);
+  e.lastWait = 65535;
+  assert.deepEqual(e.wait(1).next(), {done:true, value:1});
+});
+
+test('Sixel adapts to changes in available color registers without a resize', () => {
+  const { e } = launch(games[2][1]);
+  const packets = [], wire = new EventEmitter();
+  const session = { control: b => packets.push(b.toString('ascii')), cols: 80, rows: 25 };
+  let registers = 256;
+  const output = sixelOutput(session, wire, { fit: () => 1, colors: () => registers, geometry: { cellWidth:8, cellHeight:16 } });
+  const { vis, palette } = e.frame();
+  assert.ok(output.present(vis, palette));
+  assert.match(packets[0], /#255;2;/);
+  registers = 16;
+  assert.ok(output.present(vis, palette));
+  assert.doesNotMatch(packets[1], /#(1[6-9]|[2-9]\d|\d{3})\b/);
+  assert.ok(output.present(vis, palette));
+  assert.equal(packets.length, 2);
+  registers = 256;
+  assert.ok(output.present(vis, palette));
+  assert.match(packets[2], /#255;2;/);
+  output.release();
+  wire.emit('close');
+});
+
+test('palette variation runs in script ticks and remains frozen while suspended', () => {
+  const { e, advance } = launch(games[2][1]);
+  const k = e.vm.kernel;
+  const previous = e.surface.palette[143];
+  const source = []; source[143] = [0, 0, 0];
+  e.palette.merge(source);
+  assert.equal(k[0x71]([0,999,1]), 65535);
+  advance(32);
+  assert.deepEqual(e.frame().palette[143], previous.map(c => Math.round(c / 2)));
+  k[0x71]([6,1]);
+  advance(8);
+  assert.equal(k[0x71]([2]), 32);
+  k[0x71]([6,0]);
+  advance(32);
+  assert.deepEqual(e.frame().palette[143], previous);
+  k[0x71]([1]);
+  advance(64);
+  assert.deepEqual(e.frame().palette[143], [0,0,0]);
 });

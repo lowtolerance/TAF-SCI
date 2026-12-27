@@ -49,6 +49,9 @@ export async function playSession(ui, start, {
   const display = createDisplay(ui, { glyphs, flush() {} }); // runView owns the flush and the input reader
   const pointer = { on: false, x: 160, y: 100 };
   const native = replay?.pointer ?? (!!ui.capabilities?.pointer || ui.services.graphics?.mode === 'canvas');
+  // A keyboard-only session has a working mouse from the first script
+  // instruction, even if the caller has not toggled the crosshair yet.
+  if (engine.dialect === 'sci1' || engine.dialect === 'sci11') engine.virtualMouse = true;
   if (record) record.pointer = native;
   let force = true, shown, frame, painted, mode, lastPaint = 0;
   const dirty = () => force || shown !== engine.surface.version || frame !== engine.surface;
@@ -62,6 +65,7 @@ export async function playSession(ui, start, {
     if (engine.moveMouse) engine.moveMouse(x, y);
     else Object.assign(engine.mouse, { x, y });
     engine.mouse.present = native || pointer.on;
+    if (pointer.on) Object.assign(pointer, { x: engine.mouse.x, y: engine.mouse.y });
     if (type === 'click' || type === 'right') engine.click(x, y, type === 'right');
     if (pointer.on || type === 'hide') force = true;
   }

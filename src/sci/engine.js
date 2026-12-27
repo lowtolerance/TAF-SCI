@@ -34,9 +34,10 @@ class Files { // small text files that a game's own scripts read and write
     this.#open.set(handle, { name, data: data ?? '', at: 0, dirty: data === null });
     return handle;
   }
-  write(handle, text) {
+  write(handle, text, append = false) {
     const f = this.#open.get(handle);
     if (!f) return 0;
+    if (append) f.at = f.data.length;
     const chunk = text.slice(0, 65536 - f.at);
     f.data = f.data.slice(0, f.at) + chunk + f.data.slice(f.at + chunk.length);
     f.at += chunk.length;
@@ -239,12 +240,19 @@ export class Engine {
 
   // ---- resources ----
   view(number) {
-    if (!this.#views.has(number)) { const data = this.resources.get('view', number); const view = data && readView(data, this.graphics);
+    if (!this.#views.has(number)) {
+      const data = this.resources.get('view', number);
+      const view = data && readView(data, this.graphics);
       this.#views.set(number, view);
-      this.palette?.merge(view?.palette); }
+      this.palette?.merge(view?.palette);
+    }
     return this.#views.get(number);
   }
-  cel(view, loop, cel) { const l = this.view(view); if (!l) return null; const c = l[loop] ?? l[0]; return c[cel] ?? c[0]; }
+  cel(view, loop, cel) {
+    const loops = this.view(view);
+    const cells = loops?.[loop] ?? loops?.[0];
+    return cells?.[cel] ?? cells?.[0] ?? null;
+  }
   readFont(number) { return readFont(this.resources.get('font', number)); }
   /** A heap string, or line `index` of a text resource when the address is below 1000. */
   text(address, index = 0) {

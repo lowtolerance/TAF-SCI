@@ -167,7 +167,7 @@ export function createKernel(e) {
     // Some games count moveSpeed cycles in their scripts, others leave it to us.
     const count = vm.get(mover, 'b-moveCnt');
     if (e.moveCount.mover === mover && count === e.moveCount.value + 1) e.scriptCounts = true;
-    if (!e.scriptCounts) {
+    if (!e.scriptCounts && e.dialect !== 'sci11') {
       const next = count + 1 > vm.get(client, 'moveSpeed') ? 0 : count + 1;
       vm.set(mover, 'b-moveCnt', next);
       e.moveCount = { mover, value: next };
@@ -190,7 +190,7 @@ export function createKernel(e) {
       vm.set(mover, 'yLast', y0);
     }
     vm.set(client, 'x', x); vm.set(client, 'y', y);
-    const cant = vm.sel('cantBeHere') >= 0;
+    const cant = e.dialect !== 'sci0' && vm.sel('cantBeHere') >= 0;
     const result = yield* vm.invoke(client, cant ? 'cantBeHere' : 'canBeHere');
     if (cant ? !result : result) {
       if (x === tx && y === ty && ['sci1', 'sci11'].includes(e.dialect) && vm.method(mover, vm.sel('moveDone')))
@@ -358,8 +358,13 @@ export function createKernel(e) {
           s.cel(c, left, top, depth);
           if (control >= 0) s.fill({ x: left, y: top, w: c.w, h: c.h }, -1, -1, control);
         }
-      } else
-      for (const o of byDepth(values(cast))) { const cel = celOf(o); if (cel) { const r = place(o, cel); s.cel(cel, r.x, r.y + ui.pic.y, signed(vm.get(o, 'priority')) < 0 ? priorityAt(vm.gets(o, 'y'), e.bands) : priorityOf(o)); } }
+      } else for (const o of byDepth(values(cast))) {
+        const cel = celOf(o);
+        if (!cel) continue;
+        const r = place(o, cel);
+        const depth = vm.gets(o, 'priority') < 0 ? priorityAt(vm.gets(o, 'y'), e.bands) : priorityOf(o);
+        s.cel(cel, r.x + ui.pic.x, r.y + ui.pic.y, depth);
+      }
       ui.drop();
     },
     0x13: args => {
@@ -413,10 +418,10 @@ export function createKernel(e) {
       parser.synonyms.clear();
       for (const region of values(regions)) for (const [from, to] of vm.scripts.get(vm.get(region, 'number'))?.synonyms ?? []) parser.synonyms.set(from, to);
     },
-    0x27: () => +e.mouse.present,
+    0x27: () => +(e.mouse.present || e.virtualMouse === true),
     0x28: ([cursor, visible]) => { e.cursor = visible === 0 ? null : cursor; },
     0x29: ([name, mode = 0]) => e.files.open(heap.string(name), mode),
-    0x2a: ([handle, data]) => e.files.write(handle, heap.string(data)),
+    0x2a: ([handle, data]) => { e.files.write(handle, heap.string(data), true); },
     0x2b: ([dest, max, handle]) => { const line = e.files.line(handle, max); heap.put(dest, line ?? ''); return line === null ? 0 : dest; },
     0x2c: ([handle]) => e.files.close(handle),
     0x2d: ([game, slot, description, version]) => e.save(heap.string(game), slot, heap.string(description), version ? heap.string(version) : ''),

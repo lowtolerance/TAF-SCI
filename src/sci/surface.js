@@ -96,12 +96,14 @@ export class Surface {
   }
 
   /** One line of text. Bytes in text are character codes. */
-  text(text, x, y, font, color, { gray = false, align = 0 } = {}) {
+  text(text, x, y, font, color, { gray = false, align = 0, styles } = {}) {
     const line = ++this.#line, first = x;
     let index = 0, total = 0;
-    for (const ch of text) total += font.get(ch.charCodeAt(0)).w;
+    if (styles) total = styles.reduce((n, glyph) => n + glyph.w, 0);
+    else for (const ch of text) total += font.get(ch.charCodeAt(0)).w;
     this.version++;
     for (const ch of text) {
+      if (styles) { font = styles[index].font; color = styles[index].ink; }
       const code = ch.charCodeAt(0), g = font.get(code);
       // Fonts use the low codes for gauges and logos, which have no character to print.
       const picture = code < 32 && (code < 24 || code > 27);

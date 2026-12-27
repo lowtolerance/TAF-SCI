@@ -94,7 +94,10 @@ export function sixelOutput(session, transport, { scale = 2, fit = () => scale, 
       previous = signature = viewport = undefined;
     },
     present(map, palette = EGA) {
-      if (palette.length > colors) {
+      if (session.closed) { status = 'closed'; return false; }
+      if (native ? capabilitiesFor(session).linkQuality === 'blocked' : busy) { status = 'busy'; return false; }
+      const registers = typeof colors === 'function' ? colors() : colors;
+      if (palette.length > registers) {
         if (palette !== reduced) {
           reduced = palette;
           lookup = palette.map(([r, g, b]) => {
@@ -105,8 +108,6 @@ export function sixelOutput(session, transport, { scale = 2, fit = () => scale, 
         map = map.map(c => lookup[c]);
         palette = EGA;
       }
-      if (session.closed) { status = 'closed'; return false; }
-      if (native ? capabilitiesFor(session).linkQuality === 'blocked' : busy) { status = 'busy'; return false; }
       if (!native || session.bitmapReady) {
         const { cellWidth: cw = 8, cellHeight: ch = 16 } = geometry ?? {};
         for (let s = fit(); s >= 1; s--) {

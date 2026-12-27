@@ -6,6 +6,33 @@ import { signed, GameError } from './vm.js';
 import { Messages } from './messages.js';
 import { Digital } from './digital.js';
 
+// Earlier DOS cursors are two 16x16 bitplanes and a hotspot. Keep the
+// transparent value outside the three ink choices, including in VGA games.
+function maskCursor(e, [id, visible, x, y]) {
+  if (y !== undefined) e.moveMouse(signed(x), signed(y));
+  e.cursor = null;
+  e.surface.version++;
+  if (visible === 0 || id === 65535) return;
+  const b = e.resources.get('cursor', id);
+  if (!b || b.length < 68) return;
+  const word = i => b[i] | b[i + 1] << 8;
+  const gray = e.palette?.kernel([5,128,128,128]) ?? 8;
+  const clear = gray === 254 ? 253 : 254, white = e.surface.white;
+  const colors = [0, white, clear, e.dialect === 'sci01' ? white : gray];
+  const px = new Uint8Array(256);
+  for (let row = 0; row < 16; row++) {
+    const a = word(4 + 2 * row), second = word(36 + 2 * row);
+    for (let col = 0; col < 16; col++) {
+      const bit = 0x8000 >> col;
+      px[row * 16 + col] = colors[(a & bit ? 2 : 0) + (second & bit ? 1 : 0)];
+    }
+  }
+  const flags = e.dialect === 'sci01' || word(0) > 15 || word(2) > 15;
+  const hot = b[3] ? 8 : 0;
+  e.cursor = { cel: { w:16, h:16, px, clear }, x: flags ? hot : word(0), y: flags ? hot : word(2) };
+  e.cursorHidden = false;
+}
+
 function cursor(e, args) {
   const [a, b, c, x, y] = args.map(signed);
   if (args.length === 1) {
@@ -38,7 +65,9 @@ function memory(heap, [op, a, b, n]) {
 }
 
 function doSound(e, classic, [op, obj, ...args]) {
-  const early = ['sci01', 'early', 'middle'].includes(e.resources.era);
+  if (e.dialect === 'sci01' && e.vm.sel('nodePtr') < 0)
+    return classic(obj === undefined ? [op] : [op, obj, ...args]);
+  const early = ['sci01', 'early'].includes(e.resources.era);
   const fn = (early ? [8, 4, 2, 11, 9, 0, 3, 1, 5, 6, 10, 9] :
     [8, 4, 2, 11, null, 6, 0, 3, 1, 5, 6, 10, null, null, null, null, null, 9, null, null, 9])[op];
   if (fn === 6) {
@@ -75,7 +104,7 @@ function fileIO(e, K, [op, ...args]) {
       return e.files.write(a, data);
     }
     case 5: return K[0x2b](args);
-    case 6: return K[0x2a](args);
+    case 6: return e.files.write(a, heap.string(b));
     case 7: return e.files.seek(a, signed(b), n);
     case 10: return +e.files.exists(heap.string(a));
     default: return 0;
@@ -94,7 +123,8 @@ export function laterKernel(e, K, hunk, values) {
     return dest;
   };
   if (sci11) table[0x26] = () => 0;
-  if (sci11 || resources.era === 'late') table[0x28] = args => cursor(e, args);
+  const viewCursor = sci11 || resources.era === 'late' && !resources.list('cursor').length;
+  table[0x28] = args => viewCursor ? cursor(e, args) : maskCursor(e, args);
   table[0x2d] = args => doSound(e, K[0x31], args);
   table[0x51] = ([op]) => +(op === 0 || op === 4 || op === 5);
   table[0x6f] = args => e.palette?.kernel(args, hunk) ?? 0;

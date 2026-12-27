@@ -45,14 +45,62 @@ export class Ui {
     }
     return lines;
   }
+  // SCI1.1 embeds switches into message strings. Wrap the visible glyphs
+  // together so a color change does not split a word or a terminal line.
+  #styled(text, number, color, max) {
+    if (this.e.dialect !== 'sci11' || !text.includes('|')) return;
+    const initial = this.font(number), rows = [];
+    let font = initial, ink = color, row = [], width = 0, space = -1;
+    function finish(count = row.length, gap = 0) {
+      const styles = row.slice(0, count);
+      rows.push({ styles, text: styles.map(c => c.ch).join(''),
+        height: styles.reduce((h, c) => Math.max(h, c.font.height), initial.height),
+        width: styles.reduce((w, c) => w + c.w, 0) });
+      row = row.slice(count + gap);
+      width = row.reduce((w, c) => w + c.w, 0);
+      space = -1;
+    }
+    for (const [ch, kind, index] of text.matchAll(/\|([cf])(\d*)\||\|r\||\r\n|[\s\S]/g)) {
+      if (kind === 'c') { ink = index === '' ? color : this.colors?.[+index] ?? ink; continue; }
+      if (kind === 'f') {
+        if (index === '') font = initial;
+        else if (this.textFonts?.[+index] !== undefined) font = this.font(this.textFonts[+index]);
+        continue;
+      }
+      if (ch === '|r|') continue;
+      if (ch[0] === '\r' || ch === '\n') { finish(); continue; }
+      const w = font.get(ch.charCodeAt(0)).w;
+      if (max > 0 && width + w > max && row.length) {
+        if (ch === ' ') { finish(); continue; }
+        if (space > 0) finish(space, 1);
+        if (width + w > max && row.length) finish();
+      }
+      if (ch === ' ') space = row.length;
+      row.push({ ch, font, ink, w });
+      width += w;
+    }
+    finish();
+    return rows;
+  }
   size(text, fontNumber, max) {
     if (!text) return { w: 0, h: 0 };
+    const styled = this.#styled(text, fontNumber, 0, max);
+    if (styled) return styled.reduce(({w,h}, line) => ({ w: Math.max(w, line.width), h: h + line.height }), { w:0, h:0 });
     const font = this.font(fontNumber), lines = this.wrap(text, font, max);
     return { w: Math.max(...lines.map(l => this.width(l, font))), h: lines.length * font.height };
   }
   /** Draw wrapped text at a screen position. align: 0 left, 1 center, -1 right. */
   box(text, x, y, w, fontNumber, color, { align = 0, gray = false, max = w } = {}) {
     const font = this.font(fontNumber);
+    const styled = this.#styled(text, fontNumber, color, max);
+    if (styled) {
+      for (const line of styled) {
+        const left = align === 1 ? x + (w - line.width >> 1) : align === -1 ? x + w - line.width : x;
+        this.s.text(line.text, left, y, font, color, { gray, align, styles: line.styles });
+        y += line.height;
+      }
+      return;
+    }
     for (const line of this.wrap(text, font, max)) {
       const lw = this.width(line, font);
       this.s.text(line, align === 1 ? x + (w - lw >> 1) : align === -1 ? x + w - lw : x, y, font, color, { gray, align });

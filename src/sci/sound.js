@@ -1,5 +1,5 @@
 import { songData } from './tracks.js';
-// SCI0 songs, as the interpreter sees them. Games wait for music to end or to reach a cue, so
+// Normalized songs, as the interpreter sees them. Games wait for music to end or to reach a cue, so
 // every song keeps time here whether or not anyone can hear it. A host with audio follows `top`.
 export const FADE = 120; // ticks
 
@@ -18,13 +18,14 @@ export class Songs {
     const number = this.vm.get(obj, 'number'), data = songData(this.resources, number);
     this.vm.set(obj, 'handle', obj);
     this.vm.set(obj, 'state', 1);
+    if (this.resources.dialect && this.resources.dialect !== 'sci0') this.vm.set(obj, 'nodePtr', obj);
     this.vm.set(obj, 'signal', 0);
     this.songs.set(obj, { obj, number, data, playing: false, order: 0 });
   }
   play(obj, now) {
     if (!this.songs.has(obj)) this.start(obj);
     const song = this.songs.get(obj);
-    Object.assign(song, { playing: true, turn: ++this.#turns, at: 33, loopAt: 33, wait: 0, status: 0, order: now, fade: 0, loopTicks: 0, priority: this.vm.get(obj, 'priority'), loops: this.vm.gets(obj, 'loop') });
+    Object.assign(song, { playing: true, paused: false, turn: ++this.#turns, at: 33, loopAt: 33, wait: 0, status: 0, order: now, fade: 0, loopTicks: 0, priority: this.vm.get(obj, 'priority'), loops: this.vm.gets(obj, 'loop') });
     this.vm.set(obj, 'state', 2);
     this.vm.set(obj, 'signal', 0);
     if (!song.data || song.data.length < 34) this.finish(song); else this.#delta(song);
@@ -34,7 +35,7 @@ export class Songs {
     if (this.vm.isObject(song.obj)) { this.vm.set(song.obj, 'state', 0); this.vm.set(song.obj, 'signal', 0xffff); }
   }
   stop(obj) { const s = this.songs.get(obj); if (s?.playing) this.finish(s); }
-  dispose(obj) { this.songs.delete(obj); if (this.vm.isObject(obj)) { this.vm.set(obj, 'handle', 0); this.vm.set(obj, 'state', 0); } }
+  dispose(obj) { this.songs.delete(obj); if (this.vm.isObject(obj)) { this.vm.set(obj, 'handle', 0); this.vm.set(obj, 'state', 0); this.vm.set(obj, 'nodePtr', 0); } }
   update(obj) { const s = this.songs.get(obj); if (s) { s.priority = this.vm.get(obj, 'priority'); s.loops = this.vm.gets(obj, 'loop'); } }
 
   #delta(song) {

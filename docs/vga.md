@@ -1,6 +1,6 @@
 # PC graphics through SCI1.1
 
-The interpreter decodes a picture into three 320×200 maps. The visual map holds EGA color pairs or VGA palette indices. Priority determines which sprites can cover each pixel. Control stores regions used by game logic. Picture coordinates normally start below the ten-line status area. The engine defaults to VGA for SCI1. Pass `{ vga: false }` when constructing the engine for an EGA release. Text glyphs remain available separately to the terminal renderer.
+The interpreter decodes a picture into three 320×200 maps. The visual map holds EGA color pairs or VGA palette indices. Priority determines which sprites can cover each pixel. Control stores regions used by game logic. Picture coordinates normally start below the ten-line status area. SCI1 uses the first readable view's color flag and defaults to VGA when ambiguous. Pass `{ vga: false }` when constructing the engine for an EGA release. Text glyphs remain available separately to the terminal renderer.
 
 | Resource | SCI01 and SCI1 EGA | SCI1 VGA | SCI1.1 VGA |
 | --- | --- | --- | --- |

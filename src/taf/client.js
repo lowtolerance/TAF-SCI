@@ -66,7 +66,7 @@ export async function openGameSession(terminal, {
       return Math.min(requested, Math.floor(session.cols * live.cellWidth / W),
         Math.floor((session.rows - 1) * live.cellHeight / 240));
     };
-    services.graphics = sixelOutput(session, terminal, { scale: requested, fit, geometry, colors: caps.sixelColors });
+    services.graphics = sixelOutput(session, terminal, { scale: requested, fit, geometry, colors: () => terminal.caps.sixelColors ?? 16 });
   }
   return { session, services };
 }
