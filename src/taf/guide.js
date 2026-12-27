@@ -26,7 +26,7 @@ export function hint(screen, pointer) {
 }
 
 export const help = [
-  'SCI0   /   KEYBOARD',
+  'SCI0 + AGI   /   KEYBOARD',
   '40x15 minimum. Try 80x25 or larger.',
   'Type a command. Enter sends it.',
   'Tap arrows to start and stop walking.',
@@ -34,7 +34,7 @@ export const help = [
   'F11 or Ctrl+O switches pointer mode.',
   'Arrows move the pointer. Enter clicks.',
   '/ clicks the right button.',
-  'Ctrl+B changes Unicode blocks.',
+  'Ctrl+B blocks. Ctrl+P pause/resume.',
   'F12 or Ctrl+X leaves the game.',
   'Save inside the game before leaving.',
   'Enter or Esc returns to the library.',

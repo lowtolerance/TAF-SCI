@@ -6,7 +6,9 @@ import { makeCaps } from '@lowtolerance/taf/term/caps';
 import { Disconnected } from '@lowtolerance/taf/session';
 import { runApp } from '@lowtolerance/taf/runtime';
 import { stdioTransport } from '@lowtolerance/taf/transport/stdio';
-import { BLOCKS, createLibrary, findGames } from './index.js';
+import { openGameAudio } from './taf/terminal-audio.js';
+import { sciBank } from './taf/audio.js';
+import { agiFixture, createPlayer, libraryBank, BLOCKS, createLibrary, findGames } from './index.js';
 
 const usage = `Usage: taf-sci [folder]
 
@@ -18,7 +20,14 @@ const usage = `Usage: taf-sci [folder]
   --saves <dir>   where to keep saved games (default: saves)
   --bytes-per-second <n>  adapt drawing and Sixel scale to a link budget
   --client-report         print session diagnostics on exit
-  --detect        negotiate Sixel and measured cell geometry before drawing
+  --demo          play the built-in AGI v2 puzzle
+  --detect        negotiate graphics, pointer, keyboard and geometry
+  --kitty         assert Kitty graphics support
+  --mouse         enable SGR mouse on a known compatible terminal
+  --audio         opt in to local audio
+  --music-level <n> and --effects-level <n>   volume percent, 0 to 100
+  --syncterm-audio  opt in to SyncTERM effects (requires --detect)
+  --syncterm-cache  allow client-side caching of those effects
   --sixel         draw real pixels (needs a terminal with Sixel graphics)
   --scale <n>     Sixel size, 1 to 4 (default: 2)
   --blocks <kind> half, quadrant (default) or sextant: sextant is sharpest, if your font has it
@@ -28,6 +37,9 @@ let parsed;
 try {
   parsed = parseArgs({ allowPositionals: true, options: {
     'bytes-per-second': { type: 'string' }, 'client-report': { type: 'boolean' },
+    demo: { type: 'boolean' }, kitty: { type: 'boolean' }, mouse: { type: 'boolean' },
+    'music-level': { type: 'string' }, 'effects-level': { type: 'string' },
+    audio: { type: 'boolean' }, 'syncterm-audio': { type: 'boolean' }, 'syncterm-cache': { type: 'boolean' },
     detect: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, sixel: { type: 'boolean' }, scale: { type: 'string', default: '2' },
     blocks: { type: 'string', default: 'quadrant' }, ega: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
@@ -40,16 +52,32 @@ if (rate !== undefined && (!/^\d+$/.test(rate) || !Number.isSafeInteger(+rate) |
   console.error('--bytes-per-second requires a positive whole number.');
   process.exit(2);
 }
-const games = findGames(folder);
-if (!games.length) { console.error(`No SCI0 game in "${folder}". A game folder holds resource.map and resource.001.`); process.exit(1); }
+if (flags.sixel && flags.kitty || flags['syncterm-audio'] && (!flags.detect || flags.audio) ||
+    flags['syncterm-cache'] && !flags['syncterm-audio']) {
+  console.error('Incompatible client options. See --help.'); process.exit(2);
+}
+for (const level of ['music-level','effects-level']) {
+  if (flags[level] !== undefined && (!/^\d+$/.test(flags[level]) || Number(flags[level]) > 100)) {
+    console.error('--' + level + ' requires a whole percentage from 0 to 100.'); process.exit(2);
+  }
+}
+const games = flags.demo ? [] : findGames(folder);
+if (!flags.demo && !games.length) { console.error(`No SCI0 or AGI v2 game in "${folder}". Check resource.map and volumes (SCI0) or LOGDIR and VOL.0 (AGI).`); process.exit(1); }
 
 const terminal = stdioTransport(flags.ega ? { caps: makeCaps('ansi') } : {});
-let session, services;
+let session, services, audio;
 try {
   ({ session, services } = await openGameSession(terminal, {
     ...flags, linkBytesPerSecond: rate === undefined ? undefined : +rate, diagnostics: flags['client-report'],
   }));
-  await runApp(session, createLibrary({ games, saves: flags.saves }), services);
+  audio = await openGameAudio(() => flags.demo ? sciBank([agiFixture()]) : libraryBank(games), {
+    music: Number(flags['music-level'] ?? 100), effects: Number(flags['effects-level'] ?? 100),
+    enabled: flags.audio, syncterm: flags['syncterm-audio'], cache: flags['syncterm-cache'], session,
+  });
+  if (audio) services.audio = audio.service;
+  const app = flags.demo ? createPlayer({ files: agiFixture() }) : createLibrary({ games, saves: flags.saves });
+  const result = await runApp(session, app, services);
+  if (result?.reason === 'error') throw result.error;
 } catch (error) {
   if (!(error instanceof Disconnected)) throw error;
 } finally {
@@ -57,7 +85,7 @@ try {
   try {
     if (session && flags['client-report']) report = clientDiagnostics(session);
   } finally {
-    try { session?.close(); } finally { terminal.close(); }
+    try { await audio?.close(); } finally { try { session?.close(); } finally { terminal.close(); } }
   }
   if (report) console.error(JSON.stringify(report));
 }

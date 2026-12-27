@@ -1,8 +1,12 @@
 // The TAF application: play one game in a session.
-import { fits, hint, leave, resizeNotice } from './guide.js';
-import { Engine, systemClock } from '../sci/engine.js';
+import { fits, leave, resizeNotice } from './guide.js';
+import { Engine, systemClock, memoryStorage } from '../sci/engine.js';
 import { W, H } from '../sci/surface.js';
-import { BLOCKS, CellRenderer, layout } from './cells.js';
+import { Bitmap, Surface, createElement as h, runView } from '@lowtolerance/taf';
+import { AgiEngine, isAgiGame } from '../agi/engine.js';
+import { createFollower } from './audio.js';
+import { createDisplay } from './display.js';
+import { timeline } from './recording.js';
 
 const KEYS = {
   enter: 13, escape: 27, backspace: 8, tab: 9, backtab: 0x0f00, up: 0x4800, down: 0x5000, left: 0x4b00, right: 0x4d00,
@@ -16,105 +20,151 @@ export function gameKey(key) {
 }
 const STEP = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], home: [-1, -1], pageup: [1, -1], end: [-1, 1], pagedown: [1, 1] };
 
-/**
- * files: Map of lower-case name -> bytes. storage keeps saved games (see fileStorage).
- * Services a host may grant: graphics ({present(map)} for real pixels), colors (16 for classic
- * terminals), blocks (half, quadrant or sextant: the finest characters the client can show).
- * Returns when the player leaves or the game ends.
- */
-export function createPlayer({ files, storage, glyphs, clock, fps = 20 }) {
-  return ui => playSession(ui, timer => new Engine(files, { storage, clock: timer }), { glyphs, clock, fps });
+const directions = Object.fromEntries(Object.keys(STEP).map(name => [name, [name]]));
+
+export function createPlayer({ files, storage, ...options }) {
+  const Interpreter = files instanceof Map && isAgiGame(files) ? AgiEngine : Engine;
+  return ui => playSession(ui, (clock, random) => new Interpreter(files, { storage: storage ?? memoryStorage(), clock, random }), options);
 }
 
-// Separate the input loop from resource loading for synthetic display tests.
-export async function playSession(ui, start, { glyphs, clock = systemClock, fps = 20 } = {}) {
-  let held = 0;
-  const engine = start({ now: () => clock.now() - held, date: () => clock.date() });
-  const cells = new CellRenderer(), { colors } = ui.services, now = () => performance.now();
-  const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
-  let graphics = classic ? undefined : ui.services.graphics;
-  let blocks = BLOCKS.includes(ui.services.blocks) ? ui.services.blocks : 'half';
+// Terminal events identify cells. Aim at cell centers, ignoring the letterbox
+// and the controls outside the game. Canvas hosts can deliver exact pixels.
+export function hitTest(at, col, row) {
+  if (!at) return;
+  const x = Math.floor((col + .5 - at.x) * W / at.w), y = Math.floor((row + .5 - at.y) * H / at.h);
+  if (x >= 0 && x < W && y >= 0 && y < H) return { x, y };
+}
+
+export async function playSession(ui, start, {
+  glyphs, clock = systemClock, song, fps = 20, record, replay, onPause,
+} = {}) {
+  const trace = timeline(record, replay);
+  let tick = 0, booted = false, manual = false, hidden = false;
+  const now = () => tick * 1000 / 60;
+  const engine = start({ now, date: () => trace.epoch === undefined ? clock.date() : new Date(trace.epoch + now()) },
+    trace.random ?? ui.services.random ?? Math.random);
+  const music = ui.services.audio && createFollower(ui.services.audio, song);
+  const display = createDisplay(ui, { glyphs, flush() {} }); // runView owns the flush and the input reader
   const pointer = { on: false, x: 160, y: 100 };
-  let shown = -1, force = true, next = 0, failure = null;
+  const native = replay?.pointer ?? (!!ui.capabilities?.pointer || ui.services.graphics?.mode === 'canvas');
+  if (record) record.pointer = native;
+  let force = true, shown, frame, painted, mode;
+  const result = reason => ({ reason, title: engine.title });
 
-  function paint() {
-    const { screen: s } = ui, frame = engine.frame();
-    if (graphics) {
-      if (force) { s.clear(); s.hideCursor(); ui.flush(); }
-      if (graphics.present(mark(frame))) return true;
-      // A busy line should drain. An oversized image never will, so switch
-      // this visit to cells and stop retrying the encoder.
-      if (graphics.status !== 'oversize') return false;
-      graphics = undefined;
-      s.invalidate();
-      if (!fits(s)) return false;
-    }
-    const at = cells.draw(s, frame, { exact: classic, blocks, glyphs, footer: true });
-    if (pointer.on) {
-      const x = at.x + Math.min(at.w - 1, Math.floor(pointer.x * at.w / W));
-      const y = at.y + Math.min(at.h - 1, Math.floor(pointer.y * at.h / H));
-      s.set(x, y, '+', 15, 4);
-    }
-    hint(s, pointer.on);
-    ui.flush();
-    return true;
-  }
-  function mark({ vis }) {
-    if (!pointer.on) return vis;
-    const out = vis.slice();
-    for (let i = -4; i <= 4; i++) for (const [x, y] of [[pointer.x + i, pointer.y], [pointer.x, pointer.y + i]])
-      if (x >= 0 && x < W && y >= 0 && y < H) out[y * W + x] ^= 15;
-    return out;
+  function dispatch(type, x, y) {
+    trace.append?.(tick, type, x, y);
+    if (type === 'key') return engine.key(x, y);
+    if (type === 'pointer' || type === 'hide') pointer.on = type === 'pointer';
+    Object.assign(pointer, { x, y });
+    Object.assign(engine.mouse, { x, y, present: native || pointer.on });
+    if (type === 'click' || type === 'right') engine.click(x, y, type === 'right');
+    if (pointer.on || type === 'hide') force = true;
   }
 
-  for (;;) {
-    if (!graphics && !fits(ui.screen)) {
-      // Pause the interpreter and its tick clock. Ignore hidden game input.
-      const since = clock.now();
-      resizeNotice(ui.screen);
-      ui.flush();
-      while (!fits(ui.screen)) {
-        const key = await ui.key();
-        if (leave(key)) return { reason: 'left', title: engine.title };
-        if (key?.name === 'resize' && !fits(ui.screen)) { resizeNotice(ui.screen); ui.flush(); }
-      }
-      held += clock.now() - since;
-      force = true;
-      next = 0;
-    }
-    let wait;
-    try { wait = engine.run(); } catch (error) { failure = error; }
-    if (failure) return { reason: 'error', error: failure, title: engine.title };
-    if (wait === null) return { reason: 'quit', title: engine.title };
-    const t = now();
-    if ((force || engine.surface.version !== shown) && t >= next) {
-      const version = engine.surface.version;
-      if (paint()) { shown = version; force = false; }
-      const cap = ui.capabilities?.maxFPS;
-      next = t + 1000 / (cap > 0 ? Math.min(cap, fps) : fps);
-    }
-    if (!graphics && !fits(ui.screen)) continue;
-    if (force || engine.surface.version !== shown) wait = Math.min(wait, Math.max(1, Math.ceil(next - now())));
+  function run(ctx) {
+    try {
+      engine.mouse.present = native || pointer.on;
+      if (engine.run() === null) return ctx.exit(result('quit'));
+      if (engine.songs) music?.follow(engine.songs);
+      trace.after?.(tick, dispatch);
+      if (replay && tick >= replay.ticks) ctx.exit(result('replayed'));
+    } catch (error) { ctx.exit({ ...result('error'), error }); }
+  }
 
-    const key = await ui.key(Math.max(1, Math.min(wait, 1000)));
-    if (!key) continue;
-    if (key.name === 'resize') { force = true; next = 0; continue; }
-    if (leave(key)) return { reason: 'left', title: engine.title };
-    if (!graphics && !fits(ui.screen)) continue;
-    if (key.ctrl && key.name === 'b') { blocks = BLOCKS[(BLOCKS.indexOf(blocks) + 1) % BLOCKS.length]; force = true; continue; }
-    if (key.name === 'f11' || key.ctrl && key.name === 'o') { // a pointer for games that need a mouse
-      pointer.on = engine.mouse.present = !pointer.on; force = true; next = 0; continue;
+  function guard(ctx) {
+    hidden = !display.graphics && !fits(ui.screen);
+    const paused = manual || hidden;
+    if (paused === ctx.simulation.paused) return;
+    if (paused) {
+      ctx.simulation.pause();
+      music?.pause();
+      if (ui.services.graphics?.mode !== 'canvas') display.close();
+    }
+    else { ctx.simulation.resume(); music?.resume(); }
+    onPause?.(paused);
+    force = true;
+  }
+
+  function input(key, ctx) {
+    if (leave(key)) return ctx.exit(result('left'));
+    if (hidden) return;
+    if (key.ctrl && key.name === 'p') { manual = !manual; guard(ctx); return; }
+    if (manual) return;
+    if (key.ctrl && key.name === 'b') { display.cycleBlocks(); force = true; return; }
+    if (replay) return;
+    if (key.name === 'pixel' && ui.services.graphics?.mode === 'canvas') {
+      const { x, y, action } = key;
+      if (Number.isInteger(x) && x >= 0 && x < W && Number.isInteger(y) && y >= 0 && y < H &&
+          ['move','click','right'].includes(action)) dispatch(action, x, y);
+      return;
+    }
+    if (key.name === 'f11' || key.ctrl && key.name === 'o') {
+      dispatch(pointer.on ? 'hide' : 'pointer', pointer.x, pointer.y);
+      return;
     }
     if (pointer.on && (STEP[key.name] || key.name === 'enter' || key.ch === ' ' || key.ch === '/')) {
-      const [dx, dy] = STEP[key.name] ?? [0, 0], at = layout(ui.cols, ui.rows - (graphics ? 0 : 1));
-      const sx = Math.max(4, Math.round(W / at.w)), sy = Math.max(4, Math.round(H / at.h));
-      pointer.x = Math.max(0, Math.min(W - 1, pointer.x + dx * sx)); pointer.y = Math.max(0, Math.min(H - 1, pointer.y + dy * sy));
-      Object.assign(engine.mouse, { x: pointer.x, y: pointer.y });
-      if (!dx && !dy) engine.click(pointer.x, pointer.y, key.ch === '/');
-      force = true;
-      continue;
+      const [dx, dy] = STEP[key.name] ?? [0, 0], at = display.viewport ?? { w: ui.cols, h: ui.rows };
+      const x = pointer.x + dx * Math.max(4, Math.round(W / at.w));
+      const y = pointer.y + dy * Math.max(4, Math.round(H / at.h));
+      dispatch(dx || dy ? 'move' : key.ch === '/' ? 'right' : 'click',
+        Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y)));
+      return;
     }
     const code = gameKey(key);
-    if (code) engine.key(code, key.ctrl ? 4 : 0);
+    if (code) dispatch('key', code, key.ctrl ? 4 : 0);
+  }
+
+  function point(event) {
+    if (manual || hidden || replay || event.action === 'wheel') return;
+    const p = hitTest(display.viewport, event.screenCol, event.screenRow);
+    if (p) dispatch(event.action === 'click' ? event.shift ? 'right' : 'click' : 'move', p.x, p.y);
+  }
+  const handlers = { id: 'game', onPointer: point, onDrag: point, describe: () => engine.title || 'Adventure game' };
+
+  function render(ctx) {
+    guard(ctx);
+    if (hidden) { resizeNotice(ui.screen); return null; }
+    if (manual) {
+      if (ui.services.graphics?.mode !== 'canvas') {
+        ui.screen.clear();
+        ui.screen.center(ui.rows >> 1, 'Paused   Ctrl+P resume   F12 leave', { fg: 14, bg: 0 });
+      }
+      return null;
+    }
+    if (!booted) { booted = true; run(ctx); }
+    const bitmap = display.bitmap;
+    const current = bitmap ? 'bitmap' : display.graphics ? 'pixels' : 'cells';
+    const changed = force || shown !== engine.surface.version || frame !== engine.surface || mode !== current;
+    if (!changed) return painted;
+    frame = engine.surface;
+    mode = current;
+    shown = frame.version;
+    if (bitmap) {
+      painted = h(Bitmap, { ...handlers, frame: bitmap(engine.frame(), pointer) });
+      force = false;
+    } else {
+      force = !display.paint(engine.frame(), pointer, force);
+      if (!display.graphics && !fits(ui.screen)) { guard(ctx); resizeNotice(ui.screen); return null; }
+      // TAF uses the exact cell image as a gesture target. No second key reader.
+      painted = native && ui.capabilities?.pointer ?
+        h(Surface, { ...handlers, frame: ui.screen.snapshot() }) : null;
+    }
+    return painted;
+  }
+
+  try {
+    return await runView(ui, render, {
+      now: clock === systemClock ? undefined : () => clock.now(),
+      clear: false, pointer: true, coalesceFrames: true, actions: directions,
+      simulation: {
+        tickRate: 60, maxSteps: 8, maxFPS: fps,
+        update(_dt, number, _actions, ctx) { tick = number; run(ctx); },
+      },
+      onResize(ctx) { force = true; guard(ctx); },
+      onKey({ key }, ctx) { input(key, ctx); },
+      onAction({ name, phase }, ctx) { if (phase !== 'release') input({ name }, ctx); },
+    });
+  } finally {
+    try { music?.stop(); } finally { display.close(); }
   }
 }

@@ -4,16 +4,19 @@ import { basename, join, resolve } from 'node:path';
 import { fits, help, resizeNotice } from './guide.js';
 import { createPlayer } from './player.js';
 
+import { AGI_FILE, isAgiGame } from '../agi/engine.js';
+import { sciBank, songId } from './audio.js';
+
 const WANTED = /^(resource\.(map|\d{3})|(view|pic|script|text|sound|vocab|font|cursor|patch)\.\d{3})$/i;
 
 /** Read one game folder into memory. */
 export function readGame(dir) {
   const files = new Map();
-  for (const name of readdirSync(dir)) if (WANTED.test(name)) files.set(name.toLowerCase(), new Uint8Array(readFileSync(join(dir, name))));
+  for (const name of readdirSync(dir)) if (WANTED.test(name) || AGI_FILE.test(name)) files.set(name.toLowerCase(), new Uint8Array(readFileSync(join(dir, name))));
   return files;
 }
 const clean = ({ name, glyphs }) => ({ ...(typeof name === 'string' && { name }), ...(glyphs && { glyphs }) });
-const isGame = dir => { try { return readdirSync(dir).some(n => /^resource\.map$/i.test(n)); } catch { return false; } };
+const isGame = dir => { try { const names = readdirSync(dir); return names.some(n => /^resource\.map$/i.test(n)) || isAgiGame(names); } catch { return false; } };
 
 /**
  * Optional taf-sci.json beside a game: {"name": "Title", "glyphs": {"#": "A"}}. glyphs names the
@@ -49,6 +52,16 @@ export function fileStorage(dir) {
   };
 }
 
+// Bank IDs include the original library index even when a game is silent.
+export function libraryBank(games) {
+  function* banks() {
+    for (const game of games) {
+      try { yield readGame(game.dir); } catch { yield new Map(); }
+    }
+  }
+  return sciBank(banks());
+}
+
 /** A TAF app: choose a game, play it, come back. With a single game it starts straight away. */
 export function createLibrary({ games, saves = 'saves' }) {
   return async function library(ui) {
@@ -56,7 +69,8 @@ export function createLibrary({ games, saves = 'saves' }) {
     const play = async game => {
       try {
         const result = await ui.push(createPlayer({
-          files: readGame(game.dir), glyphs: game.glyphs, storage: fileStorage(join(resolve(saves), basename(game.dir).replace(/[^\w-]/g, '_'))),
+          files: readGame(game.dir), glyphs: game.glyphs, song: n => songId(n, games.indexOf(game)),
+          storage: fileStorage(join(resolve(saves), basename(game.dir).replace(/[^\w-]/g, '_'))),
         }), ui.services);
         return result.reason === 'error' ? `${game.name} stopped: ${result.error.message}` : '';
       } catch (error) {
@@ -86,8 +100,8 @@ export function createLibrary({ games, saves = 'saves' }) {
       const w = Math.min(64, s.cols - 2), x = s.cols - w >> 1, top = Math.max(0, Math.min(index - room + 1, games.length - room));
       s.clear({ bg: 0 });
       s.hideCursor();
-      s.box(x, 1, w, Math.min(room, Math.max(1, games.length)) + 4, { fg: 15, bg }, { kind: 'double', title: 'SCI PLAYER', titleStyle: { fg: 14, bg } });
-      if (!games.length) s.put(x + 3, 3, 'No SCI0 games found.'.slice(0, w - 5), { fg: 7, bg });
+      s.box(x, 1, w, Math.min(room, Math.max(1, games.length)) + 4, { fg: 15, bg }, { kind: 'double', title: 'SCI / AGI PLAYER', titleStyle: { fg: 14, bg } });
+      if (!games.length) s.put(x + 3, 3, 'No SCI0 or AGI games found.'.slice(0, w - 5), { fg: 7, bg });
       games.slice(top, top + room).forEach((g, i) => {
         const on = top + i === index;
         s.put(x + 2, 3 + i, ` ${g.name}`.padEnd(w - 4).slice(0, w - 4), { fg: on ? 0 : 15, bg: on ? 7 : bg });

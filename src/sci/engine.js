@@ -108,8 +108,12 @@ export class Engine {
   run() {
     if (this.done) return null;
     const limit = this.clock.now() + 50;
-    while (this.clock.now() >= this.#wake) {
-      this.songs.tick(this.ticks());
+    // A fixed-step host may hold now() constant throughout a wake. Keep
+    // music running through script sleeps and bound work even on a frozen clock.
+    this.songs.tick(this.ticks());
+    let slices = 0;
+    while (this.clock.now() + 1e-7 >= this.#wake) {
+      if (++slices > 256) return 1;
       const { value, done } = this.#program.next();
       if (done) { this.done = true; return null; }
       if (value.slice) return 1; // a long computation: let other players run
@@ -147,7 +151,7 @@ export class Engine {
   }
 
   // ---- time ----
-  ticks() { return Math.floor((this.clock.now() - this.started) * 60 / 1000) & 0xffff; }
+  ticks() { return Math.floor((this.clock.now() - this.started) * 60 / 1000 + 1e-7) & 0xffff; }
   // Dialogs spin on GetTime until it changes. Sleep through the tick instead.
   *clockTick() {
     const now = this.ticks();

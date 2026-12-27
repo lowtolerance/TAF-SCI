@@ -1,19 +1,31 @@
 {
   "name": "taf-sci",
   "version": "0.1.0",
-  "description": "Play SCI0 adventure games in a terminal, as a TAF application",
+  "description": "Play SCI0 and AGI v2 adventures in TAF 1.6 terminals and browsers",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.5" },
-  "bin": { "taf-sci": "src/cli.js" },
-  "exports": { ".": "./src/index.js", "./engine": "./src/sci/engine.js" },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "taf-sci": "src/cli.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./engine": "./src/sci/engine.js",
+    "./agi": "./src/agi/engine.js",
+    "./canvas": "./src/taf/canvas.js"
+  },
   "scripts": {
     "start": "node src/cli.js",
-    "web": "taf dev src/app.js --no-watch",
+    "web": "taf dev src/app.js --no-watch --audio",
     "get-games": "node scripts/get-games.js",
-    "test": "node --test"
+    "test": "node --test",
+    "demo": "node src/cli.js --demo",
+    "pixels": "node scripts/pixels.js"
   },
   "dependencies": {
-    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#46b427f8013bd8df1c89b7341b36d4108ce0aca7"
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#46b427f8013bd8df1c89b7341b36d4108ce0aca7",
+    "@lowtolerance/taf-audio": "file:vendor/lowtolerance-taf-audio-0.3.0-dev.1.tgz"
   }
 }

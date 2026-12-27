@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TAF-SCI • Pixel player</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10141d;color:#ebf1fa;font:15px system-ui}
+main{width:min(92vw,84vh,800px);margin:3vh auto}header,nav,form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between;margin:0 0 12px}h1{font:700 22px monospace;margin:0;color:#7cffe1}
+button,input,label{font:inherit;color:inherit;padding:8px 12px;border:1px solid #566276;background:#202a3b;border-radius:5px}
+button,label{cursor:pointer}button:hover,label:hover{border-color:#7cffe1}
+canvas{display:block;background:#000;width:100%;height:auto;aspect-ratio:4/3;touch-action:none;outline:1px solid #4f6278}
+figure{margin:15px 0;position:relative}#pause[aria-pressed=true]{color:#7cffe1}
+#status,small{color:#b9c6da}form{margin:10px 0}input{flex:1;min-width:100px;font-size:16px}
+small{display:block;margin-top:14px;line-height:1.6}
+</style>
+<script type="importmap">
+{"imports":{
+"@lowtolerance/taf":"/taf/index.js",
+"@lowtolerance/taf/jsx-runtime":"/taf/jsx-runtime.js",
+"@lowtolerance/taf/audio":"/taf/services/audio.js",
+"@lowtolerance/taf/term/screen":"/taf/term/screen.js",
+"@lowtolerance/taf/term/cp437":"/taf/term/cp437.js",
+"@lowtolerance/taf/term/width":"/taf/term/width.js",
+"@lowtolerance/taf-audio/bank":"/audio/bank.js"
+}}
+</script>
+<main>
+<header><h1>TAF-SCI</h1><span role="status" id="status">Loading player…</span></header>
+<nav><button id="demo">AGI demo</button><button id="open">Open game files</button>
+<input type="file" id="files" multiple hidden><button id="sound">Enable sound</button>
+<button id="pause">Pause</button></nav>
+<figure><canvas tabindex="0" aria-label="Adventure game"></canvas></figure>
+<nav aria-label="Movement">
+<button data-key="left">←</button><button data-key="up">↑</button><button data-key="down">↓</button><button data-key="right">→</button>
+<button data-key="escape">Esc</button><button data-key="enter">Enter</button>
+</nav>
+<form><input aria-label="Command" placeholder="Type a command" autocomplete="off" autocapitalize="none" maxlength="80"><button>Send</button></form>
+<small>Tap to click. Hold for a secondary click. Select all SCI0 or AGI v2 files from one game at once. Files stay on your device. Saves last until you switch games or close the page.</small>
+</main>
+<script type="module" src="/web/app.js"></script>
+</html>
