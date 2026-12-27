@@ -39,16 +39,34 @@ export function encodeSixel(map, scale = 2) {
  * still busy with the last one, so a slow caller sees fewer frames instead of a growing queue.
  */
 export function sixelOutput(session, transport, { scale = 2, fit = () => scale } = {}) {
-  let status = 'ready';
+  let status = 'ready', busy = false;
+  const native = typeof session.tryBitmap === 'function';
+  // Compatibility for pre-1.6 hosts supplying only a control writer.
+  if (!native) {
+    const write = transport.write;
+    const resume = () => { busy = false; };
+    transport.write = function (bytes) {
+      const ok = write.call(this, bytes);
+      if (ok === false) busy = true;
+      return ok;
+    };
+    transport.on('drain', resume);
+    transport.once('close', () => { transport.off('drain', resume); transport.write = write; });
+  }
+  function present(bytes) {
+    if (native) return session.tryBitmap(bytes);
+    session.control(bytes);
+    return true;
+  }
   return {
     get status() { return status; },
     present(map) {
       if (session.closed) { status = 'closed'; return false; }
-      if (capabilitiesFor(session).linkQuality === 'blocked') { status = 'busy'; return false; }
-      if (session.bitmapReady) {
+      if (native ? capabilitiesFor(session).linkQuality === 'blocked' : busy) { status = 'busy'; return false; }
+      if (!native || session.bitmapReady) {
         for (let s = fit(); s >= 1; s--) {
           const bytes = Buffer.from('\x1b[H' + encodeSixel(map, s), 'latin1');
-          if (bytes.length <= 60000 && session.tryBitmap(bytes)) { status = 'ready'; return true; }
+          if (bytes.length <= 60000 && present(bytes)) { status = 'ready'; return true; }
         }
       }
       // The caller already uses this status to repaint from a clean cell buffer.
