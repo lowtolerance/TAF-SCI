@@ -1,4 +1,5 @@
 // Real pixels for terminals that support Sixel graphics.
+import { capabilitiesFor } from '@lowtolerance/taf/term/client';
 import { EGA, W, H } from '../sci/surface.js';
 
 const PALETTE = EGA.map(([r, g, b], i) => `#${i};2;${[r, g, b].map(v => Math.round(v / 2.55)).join(';')}`).join('');
@@ -37,21 +38,40 @@ export function encodeSixel(map, scale = 2) {
  * Send frames through a session's host-only output. A frame is skipped while the line is
  * still busy with the last one, so a slow caller sees fewer frames instead of a growing queue.
  */
-export function sixelOutput(session, transport, { scale = 2 } = {}) {
-  let busy = false, status = 'ready';
-  const write = transport.write;
-  transport.write = function (bytes) { const ok = write.call(this, bytes); if (ok === false) busy = true; return ok; };
-  transport.on('drain', () => { busy = false; });
+export function sixelOutput(session, transport, { scale = 2, fit = () => scale } = {}) {
+  let status = 'ready', busy = false;
+  const native = typeof session.tryBitmap === 'function';
+  // Compatibility for pre-1.6 hosts supplying only a control writer.
+  if (!native) {
+    const write = transport.write;
+    const resume = () => { busy = false; };
+    transport.write = function (bytes) {
+      const ok = write.call(this, bytes);
+      if (ok === false) busy = true;
+      return ok;
+    };
+    transport.on('drain', resume);
+    transport.once('close', () => { transport.off('drain', resume); transport.write = write; });
+  }
+  function present(bytes) {
+    if (native) return session.tryBitmap(bytes);
+    session.control(bytes);
+    return true;
+  }
   return {
     get status() { return status; },
     present(map) {
-      if (busy || session.closed) { status = session.closed ? 'closed' : 'busy'; return false; }
-      let bytes;
-      for (let s = scale; s >= 1; s--) { bytes = Buffer.from('\x1b[H' + encodeSixel(map, s), 'latin1'); if (bytes.length <= 60000) break; }
-      if (bytes.length > 60000) { status = 'oversize'; return false; }
-      status = 'ready';
-      session.control(bytes);
-      return true;
+      if (session.closed) { status = 'closed'; return false; }
+      if (native ? capabilitiesFor(session).linkQuality === 'blocked' : busy) { status = 'busy'; return false; }
+      if (!native || session.bitmapReady) {
+        for (let s = fit(); s >= 1; s--) {
+          const bytes = Buffer.from('\x1b[H' + encodeSixel(map, s), 'latin1');
+          if (bytes.length <= 60000 && present(bytes)) { status = 'ready'; return true; }
+        }
+      }
+      // The caller already uses this status to repaint from a clean cell buffer.
+      status = 'oversize';
+      return false;
     },
   };
 }

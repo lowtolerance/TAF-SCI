@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { TerminalSession, Disconnected } from '@lowtolerance/taf/session';
+import { openGameSession } from './taf/client.js';
+import { makeCaps } from '@lowtolerance/taf/term/caps';
+import { Disconnected } from '@lowtolerance/taf/session';
 import { runApp } from '@lowtolerance/taf/runtime';
 import { stdioTransport } from '@lowtolerance/taf/transport/stdio';
-import { BLOCKS, createLibrary, findGames, sixelOutput } from './index.js';
+import { BLOCKS, createLibrary, findGames } from './index.js';
 
 const usage = `Usage: taf-sci [folder]
 
@@ -13,6 +15,7 @@ const usage = `Usage: taf-sci [folder]
 
   folder          a game, or a folder of games (default: games)
   --saves <dir>   where to keep saved games (default: saves)
+  --detect        negotiate Sixel and measured cell geometry before drawing
   --sixel         draw real pixels (needs a terminal with Sixel graphics)
   --scale <n>     Sixel size, 1 to 4 (default: 2)
   --blocks <kind> half, quadrant (default) or sextant: sextant is sharpest, if your font has it
@@ -21,7 +24,7 @@ const usage = `Usage: taf-sci [folder]
 let parsed;
 try {
   parsed = parseArgs({ allowPositionals: true, options: {
-    saves: { type: 'string', default: 'saves' }, sixel: { type: 'boolean' }, scale: { type: 'string', default: '2' },
+    detect: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, sixel: { type: 'boolean' }, scale: { type: 'string', default: '2' },
     blocks: { type: 'string', default: 'quadrant' }, ega: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
 } catch (error) { console.error(`${error.message}\n\n${usage}`); process.exit(2); }
@@ -31,11 +34,9 @@ if (flags.help) { console.log(usage); process.exit(); }
 const games = findGames(folder);
 if (!games.length) { console.error(`No SCI0 game in "${folder}". A game folder holds resource.map and resource.001.`); process.exit(1); }
 
-const terminal = stdioTransport();
+const terminal = stdioTransport(flags.ega ? { caps: makeCaps('ansi') } : {});
 try {
-  const session = new TerminalSession(terminal), services = { blocks: flags.blocks };
-  if (flags.sixel) services.graphics = sixelOutput(session, terminal, { scale: Math.max(1, Math.min(4, +flags.scale || 2)) });
-  if (flags.ega) services.colors = 16;
+  const { session, services } = await openGameSession(terminal, flags);
   await runApp(session, createLibrary({ games, saves: flags.saves }), services);
 } catch (error) {
   if (!(error instanceof Disconnected)) throw error;
