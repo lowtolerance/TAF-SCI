@@ -1,3 +1,7 @@
+import { agiFixture, findGames, readGame, createLibrary, libraryBank, isAgiGame } from '../src/index.js';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { captureApp, createTestClock } from '@lowtolerance/taf/testing';
@@ -106,11 +110,6 @@ test('a game exception or early hangup releases the only simulation timer', asyn
   }
 });
 
-import { agiFixture, findGames, readGame, createLibrary, libraryBank, isAgiGame } from '../src/index.js';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 test('one library reads case-insensitive AGI and SCI0 directories, keeps audio IDs and launches both', async t => {
   const root = mkdtempSync(join(tmpdir(), 'taf-sci-'));
   t.after(() => rmSync(root, {recursive:true,force:true}));
@@ -132,4 +131,31 @@ test('one library reads case-insensitive AGI and SCI0 directories, keeps audio I
     assert.match(cap.text,/brass key/i);
     assert.equal(clock.pending,0);
   }
+});
+
+test('a plain TAF reader receives parser messages without bitmap bytes', async () => {
+  const cap = await captureApp(createPlayer({files:agiFixture()}), {
+    profile:'modern', plain:true, clock:createTestClock(),
+    steps:[{advance:200},{text:'look'},{key:'enter'},{advance:100},{advance:100},{advance:100},{advance:100}],
+  });
+  assert.match(cap.text,/brass key/i);
+  assert.doesNotMatch(cap.text,/\x1b/);
+});
+
+test('AGI replay applies a saved sequence of resolved actions with separate in-memory storage', async () => {
+  const files = agiFixture(), record = createRecording();
+  const steps = [{advance:100},{advance:100}];
+  for (const command of ['take key', '', 'save', '', '', 'open door']) {
+    if (command) steps.push({text:command});
+    steps.push({key:'enter'}, {advance:100}, {advance:100});
+  }
+  const live = await captureApp(createPlayer({files,record}), {
+    profile:'modern', clock:createTestClock(), steps,
+  });
+  assert.match(live.text, /escaped/i);
+  const replay = await captureApp(createPlayer({files,replay:record}), {
+    profile:'ansi', clock:createTestClock(), steps:Array.from({length:14},()=>({advance:100})),
+  });
+  assert.equal(replay.result.reason,'replayed');
+  assert.match(replay.text,/escaped/i);
 });

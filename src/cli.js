@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { clientDiagnostics } from '@lowtolerance/taf/term/client';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openGameSession } from './taf/client.js';
 import { makeCaps } from '@lowtolerance/taf/term/caps';
@@ -8,7 +9,7 @@ import { runApp } from '@lowtolerance/taf/runtime';
 import { stdioTransport } from '@lowtolerance/taf/transport/stdio';
 import { openGameAudio } from './taf/terminal-audio.js';
 import { sciBank } from './taf/audio.js';
-import { agiFixture, createPlayer, libraryBank, BLOCKS, createLibrary, findGames } from './index.js';
+import { agiFixture, fileStorage, createPlayer, libraryBank, BLOCKS, createLibrary, findGames } from './index.js';
 
 const usage = `Usage: taf-sci [folder]
 
@@ -75,7 +76,7 @@ try {
     enabled: flags.audio, syncterm: flags['syncterm-audio'], cache: flags['syncterm-cache'], session,
   });
   if (audio) services.audio = audio.service;
-  const app = flags.demo ? createPlayer({ files: agiFixture() }) : createLibrary({ games, saves: flags.saves });
+  const app = flags.demo ? createPlayer({ files: agiFixture(), storage: fileStorage(join(flags.saves, 'agi-demo')) }) : createLibrary({ games, saves: flags.saves });
   const result = await runApp(session, app, services);
   if (result?.reason === 'error') throw result.error;
 } catch (error) {

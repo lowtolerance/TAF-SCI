@@ -1,3 +1,4 @@
+import { roomArt } from './demo-art.js';
 // A tiny, original two-room game assembled into PC AGI v2 files. No host shortcuts:
 // the player sees the same LOGDIR, VOL.0, WORDS.TOK etc. as a game on disk.
 const le = n => [n & 255, n >> 8];
@@ -57,13 +58,22 @@ export function agiFixture() {
     logic([...when([7, 5], 25, 0, 26, 103, 0, 1, 1, 101, 2), ...when(said(6), 101, 2), 0],
       ['OUTSIDE', 'Fresh air! You escaped.']),
   ]);
-  const sky = c => [240, 2, 246, 0, 104, 159, 104, 248, 0, 105, 240, c, 248, 0, 0];
-  const box = (c, x, y, w, h) => [240, c, 246, x, y, x + w, y, x + w, y + h, x, y + h, x, y, 248, x + 1, y + 1];
-  add('pic', [[], [...sky(9), ...box(4, 100, 38, 24, 70), ...box(14, 103, 70, 3, 3),
-    240, 14, 246, 90, 112, 97, 112, 97, 114, 255], [...sky(11), ...box(14, 80, 16, 14, 17), 255]]);
-  // One four-pixel-wide cel with eight rows, RLE encoded.
-  add('view', [[1, 1, 1, 0, 0, 7, 0, 1, 3, 0, 4, 8, 0]
-    .concat([1, 226, 0, 1, 226, 0, 196, 0, 196, 0, 196, 0, 20, 0, 17, 2, 17, 0, 17, 2, 17, 0])]);
+  add('pic', [[], ...roomArt()]);
+  // The adventurer's hood, coat and boots in a standard AGI VIEW cel.
+  const sprite = [
+    '...00000...', '..0bbbbb0..', '.0bfbb3330.', '.0bb330000.',
+    '.0b3306660.', '.0330eee60.', '.0330ee0e0.', '.033066660.',
+    '..00ccccc0.', '.04ccc440..', '.043b33330.', '.04bb3b330.',
+    '04033b33b30', '040e06660e0', '040330e030.', '040bb33330.',
+    '0000333300.', '..0660060..', '..0660060..', '..00000000.',
+  ];
+  const cel = [11, sprite.length, 5];
+  for (const row of sprite) {
+    for (const [run] of row.matchAll(/(.)\1*/g))
+      cel.push((run[0] === '.' ? 5 : parseInt(run[0],16)) * 16 + run.length);
+    cel.push(0);
+  }
+  add('view', [[1, 1, 1, 0, 0, 7, 0, 1, 3, 0, ...cel]]);
   add('snd', [[8, 0, 15, 0, 17, 0, 19, 0, 6, 0, 12, 0x81, 0x94, 255, 255, 255, 255, 255, 255, 255, 255]]);
   files.set('vol.0', new Uint8Array(vol));
   files.set('words.tok', vocabulary());

@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, join, resolve } from 'node:path';
 import { fits, help, resizeNotice } from './guide.js';
 import { createPlayer } from './player.js';
-
 import { AGI_FILE, isAgiGame } from '../agi/engine.js';
 import { sciBank, songId } from './audio.js';
 
@@ -12,11 +11,19 @@ const WANTED = /^(resource\.(map|\d{3})|(view|pic|script|text|sound|vocab|font|c
 /** Read one game folder into memory. */
 export function readGame(dir) {
   const files = new Map();
-  for (const name of readdirSync(dir)) if (WANTED.test(name) || AGI_FILE.test(name)) files.set(name.toLowerCase(), new Uint8Array(readFileSync(join(dir, name))));
+  for (const name of readdirSync(dir)) {
+    if (WANTED.test(name) || AGI_FILE.test(name))
+      files.set(name.toLowerCase(), new Uint8Array(readFileSync(join(dir, name))));
+  }
   return files;
 }
 const clean = ({ name, glyphs }) => ({ ...(typeof name === 'string' && { name }), ...(glyphs && { glyphs }) });
-const isGame = dir => { try { const names = readdirSync(dir); return names.some(n => /^resource\.map$/i.test(n)) || isAgiGame(names); } catch { return false; } };
+function isGame(dir) {
+  try {
+    const names = readdirSync(dir);
+    return names.some(n => /^resource\.map$/i.test(n)) || isAgiGame(names);
+  } catch { return false; }
+}
 
 /**
  * Optional taf-sci.json beside a game: {"name": "Title", "glyphs": {"#": "A"}}. glyphs names the

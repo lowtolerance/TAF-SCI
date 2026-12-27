@@ -23,7 +23,7 @@ function evaluate(vm, op, [a, b, c, d, e]) {
       return normalized(a) === normalized(b);
     }
     case 11: case 16: case 17: case 18: {
-      const o = vm.objects[a], w = vm.cel(o).w;
+      const o = vm.objects[a], w = op === 11 ? 1 : vm.cel(o).w;
       const x = o.x + (op === 17 ? w >> 1 : op === 18 ? w - 1 : 0);
       return x >= b && (op === 16 ? x + w - 1 : x) <= d && o.y >= c && o.y <= e;
     }
@@ -34,6 +34,7 @@ function condition(vm, frame) {
   const code = frame.code;
   let accepted = true, either = false, matched = false, invert = false;
   for (;;) {
+    if (--vm.tests < 0) throw new Error('AGI condition budget exceeded');
     const op = code[frame.pc++];
     if (op === 255) {
       if (either || invert) throw new Error('Malformed AGI condition');
@@ -79,6 +80,7 @@ const arity = [
 ].join('');
 
 export function execute(vm) {
+  vm.tests = 20000;
   for (let steps = 0; vm.stack.length && !vm.dialog && !vm.done; steps++) {
     if (steps >= 10000) throw new Error('AGI logic exceeded cycle budget');
     const frame = vm.stack.at(-1), { code } = frame;

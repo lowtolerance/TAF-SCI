@@ -49,8 +49,8 @@ async function launch(files, label) {
     };
     pressed = null;
     paused(false);
-    sound.disabled = !bank;
-    sound.textContent = bank ? 'Enable sound' : 'Silent';
+    sound.disabled = !bank?.ids.length;
+    sound.textContent = sound.disabled ? 'Silent' : 'Enable sound';
     status.textContent = label;
     canvas.focus();
     game.done = createPlayer({ files, onPause: paused })(ui)
@@ -90,7 +90,7 @@ sound.onclick = async () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && active) {
     if (pause.getAttribute('aria-pressed') !== 'true') send(control('p'));
-    if (active.audio) sound.textContent = 'Enable sound';
+    if (!sound.disabled) sound.textContent = 'Enable sound';
   }
 });
 for (const button of document.querySelectorAll('[data-key]')) button.onclick = () => {

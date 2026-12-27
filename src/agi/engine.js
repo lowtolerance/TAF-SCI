@@ -1,5 +1,5 @@
 // PC AGI v2. The host interface matches the SCI engine; only the VM and the
-// game resource readers differ. No host callbacks run from the bytecode.
+// game resource readers differ. The host owns the clock and storage.
 import { Surface } from '../sci/surface.js';
 import { isAgiGame, inventory, parse, readLogic, readResource, vocabulary, word } from './resources.js';
 import { actorAction, advance, directions, objects } from './actors.js';
@@ -31,6 +31,7 @@ export class AgiEngine {
   mouse = { present: false, x: 160, y: 100 };
   surface = new Surface();
   cells = new Map();
+  decodes = 0;
   logics = new Map();
   songs = { songs: new Map(), top: null, gain: () => 1 };
   bindings = new Map();
@@ -77,6 +78,7 @@ export class AgiEngine {
 
   logic(id) {
     if (!this.logics.has(id)) {
+      if (++this.decodes > 256) throw new Error('AGI resource budget exceeded');
       if (this.logics.size >= 64) this.logics.delete(this.logics.keys().next().value);
       this.logics.set(id, readLogic(readResource(this.files, 'log', id)));
     }
@@ -86,6 +88,7 @@ export class AgiEngine {
   cel({ view, loop, cel }) {
     const id = view * 65536 + loop * 256 + cel;
     if (!this.cells.has(id)) {
+      if (++this.decodes > 256) throw new Error('AGI resource budget exceeded');
       if (this.cells.size >= 128) this.cells.delete(this.cells.keys().next().value);
       this.cells.set(id, readCel(readResource(this.files, 'view', view), loop, cel));
     }
@@ -98,12 +101,15 @@ export class AgiEngine {
   }
 
   room(id) {
-    const { v, f } = this;
+    const { v, f } = this, from = this.objects[0], edge = v[2];
+    const x = edge === 2 ? 0 : edge === 4 && from.draw ? 160 - this.cel(from).w : from.x;
+    const y = edge === 1 ? 167 : edge === 3 ? 37 : from.y;
     v[1] = v[0]; v[0] = id; v[16] = this.objects[0].view;
     v[2] = v[4] = v[5] = v[6] = v[9] = 0;
     f[5] = 1; f[2] = f[4] = 0;
     this.stack.length = 0;
     this.objects = objects(); this.controllers.clear();
+    Object.assign(this.objects[0], { x, y, view: from.view });
     this.block = null; this.player = true; this.horizon = 36;
     this.lines.clear(); this.stopSound();
     this.scan.fill(0); this.dirty = true;
@@ -198,6 +204,7 @@ export class AgiEngine {
 
   run() {
     if (this.done) return null;
+    this.decodes = 0;
     const now = this.clock.now();
     if (this.sound && (now >= this.sound.end || !this.f[9])) this.stopSound();
     if (this.dialog) this.handleDialog(now);
@@ -210,7 +217,9 @@ export class AgiEngine {
         this.call(0);
       }
       this.expensive = 0;
+      const score = this.v[3], sound = this.f[9];
       execute(this);
+      if (this.status && (this.v[3] !== score || this.f[9] !== sound)) this.dirty = true;
       if (!this.stack.length && !this.done) {
         this.f[5] = this.f[6] = this.f[11] = this.f[12] = 0;
         advance(this);
@@ -235,7 +244,7 @@ export class AgiEngine {
   }
 
   action(frame, op, args) {
-    const { v, f, rooms } = this, [a, b, c, d] = args;
+    const { v, f, rooms } = this, [a, b, c] = args;
     const msg = n => this.message(frame, n);
     if (op >= 33 && op <= 91 || op === 147 || op === 148) {
       actorAction(this, op, args);
@@ -324,6 +333,12 @@ export class AgiEngine {
         break;
       }
       case 128: this.restart(); break;
+      case 129: case 162: {
+        const view = op === 129 ? a : v[a], data = readResource(this.files, 'view', view);
+        const at = word(data, 3), end = data.indexOf(0, at);
+        const label = at && end > at ? String.fromCharCode(...data.subarray(at, Math.min(end, at + 400))) : 'View ' + view;
+        this.popup(label, { cel: this.cel({ view, loop: 0, cel: 0 }) }); break;
+      }
       case 130: v[c] = a + Math.floor(this.random() * (b - a + 1)); break;
       case 131: case 132: this.player = op === 132; break;
       case 134: this.done = true; break;
@@ -355,6 +370,10 @@ export class AgiEngine {
   }
 
   restart() {
+    this.stopSound();
+    this.block = this.dialog = this.sentence = null;
+    this.accept = this.status = this.textOnly = false;
+    this.menu = '';
     const vm = new AgiEngine(this.files, this);
     vm.f[6] = 1; vm.surface.version = this.surface.version;
     Object.assign(this, vm);

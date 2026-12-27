@@ -38,17 +38,20 @@ export function hitTest(at, col, row) {
 export async function playSession(ui, start, {
   glyphs, clock = systemClock, song, fps = 20, record, replay, onPause,
 } = {}) {
+  if (!Number.isInteger(fps) || fps < 1 || fps > 120) throw RangeError('Expected a frame rate from 1 through 120');
   const trace = timeline(record, replay);
   let tick = 0, booted = false, manual = false, hidden = false;
   const now = () => tick * 1000 / 60;
   const engine = start({ now, date: () => trace.epoch === undefined ? clock.date() : new Date(trace.epoch + now()) },
     trace.random ?? ui.services.random ?? Math.random);
-  const music = ui.services.audio && createFollower(ui.services.audio, song);
+  const plain = ui.capabilities?.plain;
+  const music = !plain && ui.services.audio ? createFollower(ui.services.audio, song) : undefined;
   const display = createDisplay(ui, { glyphs, flush() {} }); // runView owns the flush and the input reader
   const pointer = { on: false, x: 160, y: 100 };
   const native = replay?.pointer ?? (!!ui.capabilities?.pointer || ui.services.graphics?.mode === 'canvas');
   if (record) record.pointer = native;
-  let force = true, shown, frame, painted, mode;
+  let force = true, shown, frame, painted, mode, lastPaint = 0;
+  const dirty = () => force || shown !== engine.surface.version || frame !== engine.surface;
   const result = reason => ({ reason, title: engine.title });
 
   function dispatch(type, x, y) {
@@ -72,15 +75,14 @@ export async function playSession(ui, start, {
   }
 
   function guard(ctx) {
-    hidden = !display.graphics && !fits(ui.screen);
+    hidden = !plain && !display.graphics && !fits(ui.screen);
     const paused = manual || hidden;
     if (paused === ctx.simulation.paused) return;
     if (paused) {
       ctx.simulation.pause();
       music?.pause();
       if (ui.services.graphics?.mode !== 'canvas') display.close();
-    }
-    else { ctx.simulation.resume(); music?.resume(); }
+    } else { ctx.simulation.resume(); music?.resume(); }
     onPause?.(paused);
     force = true;
   }
@@ -119,12 +121,21 @@ export async function playSession(ui, start, {
     const p = hitTest(display.viewport, event.screenCol, event.screenRow);
     if (p) dispatch(event.action === 'click' ? event.shift ? 'right' : 'click' : 'move', p.x, p.y);
   }
-  const handlers = { id: 'game', onPointer: point, onDrag: point, describe: () => engine.title || 'Adventure game' };
+  function description() {
+    const lines = new Map();
+    for (const g of engine.frame().glyphs) {
+      const text = lines.get(g.line) ?? '';
+      if (text.length < 512) lines.set(g.line, text + (glyphs?.[g.ch] ?? g.ch));
+    }
+    return [...lines.values()].join(' ').trim() || engine.title || 'Adventure game';
+  }
+  const handlers = { id: 'game', onPointer: point, onDrag: point, describe: description };
 
   function render(ctx) {
     guard(ctx);
     if (hidden) { resizeNotice(ui.screen); return null; }
     if (manual) {
+      if (plain) return h('status', null, 'Paused. Ctrl+P resumes. F12 leaves.');
       if (ui.services.graphics?.mode !== 'canvas') {
         ui.screen.clear();
         ui.screen.center(ui.rows >> 1, 'Paused   Ctrl+P resume   F12 leave', { fg: 14, bg: 0 });
@@ -132,10 +143,16 @@ export async function playSession(ui, start, {
       return null;
     }
     if (!booted) { booted = true; run(ctx); }
+    if (plain) {
+      shown = engine.surface.version;
+      frame = engine.surface;
+      force = false;
+      return h('status', null, description());
+    }
     const bitmap = display.bitmap;
     const current = bitmap ? 'bitmap' : display.graphics ? 'pixels' : 'cells';
-    const changed = force || shown !== engine.surface.version || frame !== engine.surface || mode !== current;
-    if (!changed) return painted;
+    if (!dirty() && mode === current) return painted;
+    lastPaint = tick;
     frame = engine.surface;
     mode = current;
     shown = frame.version;
@@ -157,8 +174,16 @@ export async function playSession(ui, start, {
       now: clock === systemClock ? undefined : () => clock.now(),
       clear: false, pointer: true, coalesceFrames: true, actions: directions,
       simulation: {
-        tickRate: 60, maxSteps: 8, maxFPS: fps,
-        update(_dt, number, _actions, ctx) { tick = number; run(ctx); },
+        // Keep TAF's drain wake and an idle refresh for changed client grants.
+        // Avoid rebuilding Bitmap's half-block fallback on every idle frame.
+        tickRate: 60, maxSteps: 8, maxFPS: 1,
+        update(_dt, number, _actions, ctx) {
+          tick = number;
+          run(ctx);
+          if (!dirty()) return;
+          const cap = plain ? 5 : Math.min(fps, ui.capabilities?.maxFPS ?? fps);
+          if ((tick - lastPaint) * cap >= 60) ctx.invalidate();
+        },
       },
       onResize(ctx) { force = true; guard(ctx); },
       onKey({ key }, ctx) { input(key, ctx); },

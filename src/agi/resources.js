@@ -37,9 +37,12 @@ export function readLogic(data) {
   const n = word(data, 0), count = data[n + 2], base = n + 3, start = base + 2 + 2 * count;
   requireData(start <= data.length, 'logic message table');
   const table = strings(data.subarray(start)), messages = [''];
+  let decoded = 0;
   for (let i = 1; i <= count; i++) {
     const ptr = word(data, base + i * 2);
     messages.push(ptr ? stringAt(table, base + ptr - start) : '');
+    decoded += messages[i].length;
+    requireData(decoded <= 131072, 'message length');
   }
   return { code: data.subarray(2, n + 2), messages };
 }

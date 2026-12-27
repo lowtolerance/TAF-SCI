@@ -21,6 +21,7 @@
     "web": "taf dev src/app.js --no-watch --audio",
     "get-games": "node scripts/get-games.js",
     "test": "node --test",
+    "check:sessions": "node scripts/check-sessions.js",
     "demo": "node src/cli.js --demo",
     "pixels": "node scripts/pixels.js"
   },

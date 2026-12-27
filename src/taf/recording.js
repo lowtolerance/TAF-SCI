@@ -15,7 +15,8 @@ export function timeline(record, replay) {
   if (record && replay) throw TypeError('Choose either recording or replay');
   const data = record ?? replay;
   if (!data) return {};
-  if (data.version !== 1 || !Number.isSafeInteger(data.epoch) || !Number.isFinite(new Date(data.epoch).getTime()) ||
+  if (data.pointer !== undefined && typeof data.pointer !== 'boolean' ||
+      data.version !== 1 || !Number.isSafeInteger(data.epoch) || !Number.isFinite(new Date(data.epoch).getTime()) ||
       !Number.isSafeInteger(data.ticks) || data.ticks < 0 || data.seed !== (data.seed >>> 0) ||
       !Array.isArray(data.events) || data.events.length > limit || data.truncated ||
       record && (record.events.length || record.ticks)) throw TypeError('Invalid or incomplete game recording');

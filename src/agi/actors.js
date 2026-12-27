@@ -42,8 +42,9 @@ export function actorAction(vm, op, [a, b, c, d, e]) {
     case 67: case 68: o.ignoreObjects = op === 67; break;
     case 69: {
       const other = list[b];
+      if (!o.draw || !other.draw) { v[c] = 255; break; }
       const distance = Math.abs(o.x + (vm.cel(o).w >> 1) - other.x - (vm.cel(other).w >> 1)) + Math.abs(o.y - other.y);
-      v[c] = o.draw && other.draw ? Math.min(254, distance) : 255;
+      v[c] = Math.min(254, distance);
       break;
     }
     case 70: case 71: o.cycling = op === 71; break;

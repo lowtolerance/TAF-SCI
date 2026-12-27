@@ -23,6 +23,12 @@ function dialog(surface, box) {
     lines.push(part);
   }
   const y = Math.floor((25 - lines.length) / 2);
+  if (box.cel) {
+    const { w, h, px, clear } = box.cel;
+    const pixels = new Uint8Array(2 * w * h);
+    for (let i = 0; i < px.length; i++) pixels[2 * i] = pixels[2 * i + 1] = px[i];
+    surface.cel({ w: 2 * w, h, px: pixels, clear }, 160 - w, Math.max(0, (y - 2) * 8 - h), -1);
+  }
   surface.fill({ x: 16, y: (y - 2) * 8, w: 288, h: (lines.length + 4) * 8 }, 15);
   surface.frame({ x: 20, y: (y - 2) * 8 + 4, w: 280, h: (lines.length + 3) * 8 }, 4);
   lines.forEach((s, i) => line(surface, y + i, 4, s, 0, 15));
