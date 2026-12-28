@@ -102,7 +102,7 @@ Recording is opt-in and contains typed input. Keep it private. It captures a see
 
 `npm test` exercises all four SCI variants, the AGI puzzle, resource compression, script loading, parser, saves, sound, replay, terminal wire formats and input handling. Four additional tests depend on an optional local installation of Betrayed Alliance. `npm run check:sessions` opens 200 in-memory AGI sessions across ANSI, Unicode, Kitty and Sixel, checks independent input streams and verifies cleanup. Use `npm run check:sessions -- 200 --mixed` for the same short check split between AGI and all four SCI formats.
 
-The integration includes the compact keyboard guide, W10.9 client branch, shared bandwidth limits and audio work. The pinned [consolidated TAF 1.6 revision](https://github.com/lowtolerance/TAF/commit/46b427f8013bd8df1c89b7341b36d4108ce0aca7) still carries the package label 1.5.0-dev.1. The separate audio SDK is packaged from the same revision.
+The integration includes the compact keyboard guide, W10.9 client branch, shared bandwidth limits and audio work. The pinned [consolidated TAF 1.6 revision](https://github.com/lowtolerance/TAF/commit/688c2c0bd3359e7cdb67fa08dcd0c71498060a99) carries the package label 1.6.0-dev.1. The separate audio SDK is packaged from the same revision.
 
 Historical SCI0 testing covered Betrayed Alliance Book 1 (93 room scripts, walking, typing, menus, save and restore) and the two SCI Companion templates. The original game was not played through. Older SCI0 dialects, textured brush strokes, DoAvoider and SetJump remain approximate. Compressed resources have round-trip tests. Alt shortcuts are unavailable on terminals that send Esc.
 

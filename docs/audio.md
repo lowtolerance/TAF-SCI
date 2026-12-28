@@ -68,11 +68,11 @@ installed game. These checks do not establish physical audibility.
 
 The vendored archive `vendor/lowtolerance-taf-audio-0.3.0-dev.1.tgz`
 contains the unchanged
-[TAF audio package](https://github.com/lowtolerance/TAF/tree/46b427f8013bd8df1c89b7341b36d4108ce0aca7/packages/audio),
+[TAF audio package](https://github.com/lowtolerance/TAF/tree/688c2c0bd3359e7cdb67fa08dcd0c71498060a99/packages/audio),
 packed using `npm pack --ignore-scripts` from that directory. It includes
 the MIT license, copyright 2026 lowtolerance. The private package ships
 separately from TAF core. SHA-256 digest
-`38b2ae38d26177bf87010a135149579c5e7c0f497713c1fdb1aaee9c9a2ec682`.
+`219282b901f02aae9fb4dce97572317c1477c5a9e9d474d01c1bae7c364e9cd3`.
 
 ## SCI01, SCI1 and SCI1.1
 

@@ -26,7 +26,7 @@
     "pixels": "node scripts/pixels.js"
   },
   "dependencies": {
-    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#46b427f8013bd8df1c89b7341b36d4108ce0aca7",
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#688c2c0bd3359e7cdb67fa08dcd0c71498060a99",
     "@lowtolerance/taf-audio": "file:vendor/lowtolerance-taf-audio-0.3.0-dev.1.tgz"
   }
 }
