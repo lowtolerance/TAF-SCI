@@ -73,6 +73,10 @@ export function libraryBank(games) {
 }
 
 /** A TAF app: choose a game, play it, come back. With a single game it starts straight away. */
+import {tier} from './chrome.js'
+const themes = [
+  [1,14,7], [17,87,153], [0x1142543,0x165e2db,0x1abcafa], [0x1122140,0x195fff2,0x1c3dbff]
+]
 export function createLibrary({ games, saves = 'saves', destination, fps }) {
   return async function library(ui) {
     let index = 0, message = '', guide = false;
@@ -100,7 +104,8 @@ export function createLibrary({ games, saves = 'saves', destination, fps }) {
     };
     if (path == null && games.length === 1) { message = await play(games[0]); if (!message) return; }
     for (;;) {
-      const { screen: s } = ui, bg = 1, room = Math.max(1, s.rows - 8);
+      const [bg, accent, selection] = themes[tier(ui.capabilities)]
+      const { screen: s } = ui, room = Math.max(1, s.rows - 8);
       if (!fits(s)) {
         resizeNotice(s, true);
         ui.flush();
@@ -120,11 +125,11 @@ export function createLibrary({ games, saves = 'saves', destination, fps }) {
       const w = Math.min(64, s.cols - 2), x = s.cols - w >> 1, top = Math.max(0, Math.min(index - room + 1, games.length - room));
       s.clear({ bg: 0 });
       s.hideCursor();
-      s.box(x, 1, w, Math.min(room, Math.max(1, games.length)) + 4, { fg: 15, bg }, { kind: 'double', title: 'SCI / AGI PLAYER', titleStyle: { fg: 14, bg } });
+      s.box(x, 1, w, Math.min(room, Math.max(1, games.length)) + 4, { fg: 15, bg }, { kind: 'double', title: 'SCI / AGI PLAYER', titleStyle: { fg: accent, bg } });
       if (!games.length) s.put(x + 3, 3, 'No SCI or AGI games found.'.slice(0, w - 5), { fg: 7, bg });
       games.slice(top, top + room).forEach((g, i) => {
         const on = top + i === index;
-        s.put(x + 2, 3 + i, ` ${g.name}`.padEnd(w - 4).slice(0, w - 4), { fg: on ? 0 : 15, bg: on ? 7 : bg });
+        s.put(x + 2, 3 + i, ` ${g.name}`.padEnd(w - 4).slice(0, w - 4), { fg: on ? 0 : 15, bg: on ? selection : bg });
       });
       if (message) s.center(s.rows - 3, message.slice(0, s.cols - 2), { fg: 12, bg: 0 });
       const hint = !games.length ? '? Help    Q quit' : 'Arrows select   Enter play   ? Help   Q quit';
