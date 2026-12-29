@@ -17,8 +17,8 @@ The loader recognizes numbered .000 and .LA0 families, plain or XOR 0x69. It res
 
 ## Coverage and limits
 
-- Raw and selected compressed strips, with a fixed top-left 320x200 viewport. No camera scrolling, object overlays, z-plane masking or full transparency handling.
-- Classic COST picture tables, 16/32 color limb runs, animation masks, looping, redirects, layering and mirroring. Some commands are approximated or ignored. No complete choreography, scaling, sound triggers or AKOS.
-- Pixel BFS over convex walkboxes within the viewport. Unreachable destinations are rejected. No perspective scaling, original routing matrix or actor avoidance.
-- Cooperative v5/v6 script start and stop, up to 32 child tasks with independent stacks, locals and instruction pointers. Children run in tick order. Save files include tasks and pending movement. Timing, freeze, cutscenes, room transitions and opcode coverage remain incomplete.
+- Horizontal camera pan, snap and follow over full-width backgrounds. The 320x200 viewport has no vertical pan. Raw, selected bit-packed, codec 2 and codec 4 strips are decoded. ZP foreground masks use walkbox or actor planes. No general object overlays or complete transparency handling.
+- Classic COST picture tables, 16/32 color limb runs, animation masks, looping, redirects, layering and mirroring. Directional movement and talk layers share unchanged limbs. Some commands are approximated or ignored. No complete choreography, scaling, sound triggers or AKOS.
+- Pixel BFS over convex walkboxes across the decoded room. Unreachable destinations are rejected. No perspective scaling, original routing matrix or actor avoidance.
+- Cooperative v5/v6 script start and stop, up to 32 child tasks with independent stacks, locals and instruction pointers. Children run in tick order. Save files include tasks and pending movement. Delays use 60 Hz units rounded up to 30 Hz simulation steps. Exact timing, freeze, cutscenes, room transitions and opcode coverage remain incomplete.
 - The v5 index.mjs standalone player is still the small decoded SCRP demo. Use Adventure for the archive runtime. No production registration is included.

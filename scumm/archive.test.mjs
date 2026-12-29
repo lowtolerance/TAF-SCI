@@ -135,3 +135,95 @@ test('COST layered limbs, nonlooping command and mirrored pose',()=>{
   assert.equal(layers[0].f.pixels[0],3)
   assert.equal(layers[1].f.pixels[0],3)
 })
+
+import {plane} from './resources.mjs'
+test('vertical runs and local palette compression',()=>{
+  const decode=bytes=>room(block('SMAP',long(12),bytes),8,2)
+  assert.deepEqual([...decode([2,1,4,13,9])],[4,9,9,9,9,9,9,9,4,9,9,9,9,9,9,9])
+  assert.deepEqual([...decode([4,2,4,8,0,1,15,9])],[4,9,9,9,9,9,9,9,8,9,9,9,9,9,9,9])
+  assert.throws(()=>decode([2,16,3]))
+})
+test('camera moves through a wide archive with foreground masking and delay',()=>{
+  const width=640
+  const image=block('SMAP',Array.from({length:80},(_,i)=>long(328+i*1601)).flat(),
+    ...Array.from({length:80},(_,i)=>[1,...Array(1600).fill(i<40?1:2)]))
+  const offsets=Array(160).fill(0)
+  offsets[90]=168
+  const mask=block('ZP01',offsets,[255,128,201,128])
+  const box=block('BOXD',[1,...rect(0,0,639,199).flat().flatMap(le),1,0,255,0])
+  const r=block('ROOM',block('RMHD',[...le(width),...le(200),0,0]),block('RMIM',block('IM00',image,mask)),box)
+  const boot=block('SCRP',[0,1,123,1,...le(480),120,0,1,177,0,9,66,7,101])
+  const idx=block('DSCR',[2,0,0,1,...long(0),...long(r.length)])
+  const disk=block('LECF',block('LOFF',[1,1,...long(30)]),block('LFLF',r,boot))
+  const pack=archive(idx,[disk],{version:6,id:'long'})
+  pack.palette=[0,11,22,33]
+  pack.costumes.set(1,[{width:2,height:1,pixels:[3,3]}])
+  const v=new Adventure(pack)
+  v.tick()
+  assert.equal(v.camera.x,8)
+  const a=v.actor(1)
+  Object.assign(a,{room:1,x:361,y:10,costume:1})
+  for(let n=1;n<10;n++) v.tick()
+  const copy=Adventure.restore(pack,v.save())
+  for(let n=10;n<40;n++){
+    copy.tick();v.tick()
+    if(n===29) assert.equal(v.globals[7],0)
+    if(n===30) assert.equal(v.globals[7],9)
+    assert.equal(v.camera.x,copy.camera.x)
+    const pos=3200+360-v.camera.x
+    assert.deepEqual([...v.frame().pixels.slice(pos,pos+2)],[22,33])
+  }
+  assert.equal(v.camera.x,320)
+  assert.equal(v.save(),copy.save())
+  assert.ok(v.walk(a,580,180))
+  for(let i=0;i<200;i++) v.tick()
+  assert.equal(a.x,580)
+  assert.equal(a.y,180)
+})
+test('mask literal and invalid runs',()=>{
+  assert.deepEqual([...plane(block('ZP01',le(10),[2,1,8]),8,2)],[1,8])
+  assert.throws(()=>plane(block('ZP01',le(10),[0]),8,2))
+})
+test('sleeping child leaves parent runnable across a save',()=>{
+  const [idx,disk]=files(),pack=archive(idx,[disk],{version:6,id:'delay'})
+  pack.programs.set(2,Uint8Array.of(0,6,176,0,9,66,6,101))
+  const v=new Adventure(pack)
+  v.tick();v.tick()
+  assert.equal(v.globals[5],5)
+  const w=Adventure.restore(pack,v.save())
+  w.tick()
+  assert.equal(w.globals[6],0)
+  w.tick()
+  assert.equal(w.globals[6],9)
+})
+test('v5 three-byte delay resumes at the expected tick',()=>{
+  const [idx,disk]=files(),p=archive(idx,[disk],{version:5,id:'delay5'})
+  p.resource=block('SCRP',[46,4,0,0,70,1,0,0])
+  const v=new Adventure(p)
+  v.tick();v.tick()
+  assert.equal(v.globals[1],0)
+  v.tick()
+  assert.equal(v.globals[1],1)
+})
+test('talk track replaces only its own limb and returns to standing',()=>{
+  const [idx,disk]=files(),p=archive(idx,[disk],{version:6,id:'talk'})
+  const costume=p.costumes.get(1)
+  const [base]=costume.animations.get(0)
+  costume.animations.set(12,[{...base,seq:[0]}])
+  costume.animations.set(16,[{...base,l:1,seq:[1]}])
+  const multi=suit()
+  multi.writeUInt16LE(68,8+22)
+  const rig=decodeRig(multi)
+  rig.animations.set(12,costume.animations.get(12))
+  rig.animations.set(16,costume.animations.get(16))
+  assert.equal(rig.pose(16,0,12).length,2)
+  p.costumes.set(1,rig)
+  const v=new Adventure(p)
+  v.load(1)
+  Object.assign(v.actor(1),{x:5,y:10,room:1,costume:1})
+  v.speech={id:1,text:'Hi',until:1}
+  assert.equal(v.frame().pixels[9*320+5],0x7e0)
+  v.speech=null
+  assert.equal(v.frame().pixels[9*320+5],0xf800)
+})
+import {costume as decodeRig} from './resources.mjs'

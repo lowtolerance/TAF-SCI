@@ -8,7 +8,29 @@ const binary=new Map([[14,(a,b)=>+(a===b)],[15,(a,b)=>+(a!==b)],
   [23,(a,b)=>{if(!b) throw Error('Division by zero');return Math.trunc(a/b)}]])
 
 export class Adventure extends VM {
+  camera={x:0,target:0,follow:null}
+  wake=0
   tasks=[]
+  pan(center,snap=false) {
+    const world=this.pack.worlds?.get(this.scene)
+    const max=Math.max(0,(world?.width??320)-320)
+    this.camera.follow=null
+    this.camera.target=Math.max(0,Math.min(max,Math.floor(center)-160))
+    if(snap) this.scroll(this.camera.target)
+  }
+  scroll(x) {
+    const w=this.pack.worlds?.get(this.scene)
+    if(!w||x===this.camera.x) return
+    this.camera.x=x
+    for(let y=0;y<Math.min(200,w.height);y++) {
+      const start=y*w.width+x
+      this.pixels.set(w.source.subarray(start,start+320),320*y)
+    }
+  }
+  delay(ticks) {
+    const task=this.active??this
+    task.wake=this.time+Math.max(1,Math.ceil(ticks/2))
+  }
   stack=[]
   start(id,args=[],recursive=false,entry=false) {
     if(this.tasks.length>=32||args.length>16) throw Error('Script limit')
@@ -40,11 +62,12 @@ export class Adventure extends VM {
     delete a.path
     const boxes=this.pack.walk?.get(a.room)
     if(boxes?.length) {
-      const path=route(boxes,a,{x,y})
+      const path=route(boxes,a,{x,y},this.pack.worlds?.get(a.room))
       if(!path?.length) {delete a.goal;return false}
       a.path=path
     }
-    a.goal={x,y}
+    a.direction=Math.abs(x-a.x)>=Math.abs(y-a.y)?(x<a.x?0:1):(y<a.y?3:2)
+    a.goal={x,y};a.since=this.time-1;delete a.anim
     return true
   }
   actors=new Map()
@@ -66,6 +89,7 @@ export class Adventure extends VM {
   load(id) {
     if(!this.pack.rooms.has(id)) throw Error('Missing room '+id)
     if(this.scene!==id) this.tasks=this.tasks.filter(t=>!t.entry&&!this.pack.locals?.get(t.room)?.has(t.id))
+    this.camera={x:0,target:0,follow:null}
     this.scene=id
     if(this.pack.entries?.has(id)) this.start(-id,[],false,true)
     this.pixels.set(this.pack.rooms.get(id))
@@ -93,7 +117,11 @@ export class Adventure extends VM {
   extension(op) {
     const byte=flag=>flag?this.read():this.byte()
     const id=()=>byte(op&128)
-    if((op&31)===10) {
+    if(op===46) this.delay(this.word()+65536*this.byte())
+    else if((op&127)===50) this.pan(this.arg(op&128),true)
+    else if((op&127)===18) this.pan(this.arg(op&128))
+    else if((op&127)===82) this.camera.follow=id()
+    else if((op&31)===10) {
       const script=id(),args=[]
       for(let mode=this.byte();mode!==255;mode=this.byte()) {
         if(args.length>=16) throw Error('Argument limit')
@@ -144,6 +172,10 @@ export class Adventure extends VM {
           this.start(id,args,!!(flags&2))
           break
         }
+        case 0x78:case 0x7a:this.pan(this.pop(),op===122);break
+        case 0x79:this.camera.follow=this.pop();break
+        case 0xb0:case 0xb1:case 0xb2:
+          this.delay(this.pop()*[1,60,3600][op-176]);return
         case 0x7c:{
           const id=this.pop()
           if(!id||id===(this.active?.id??this.pack.boot)){this.stopped=true;return}
@@ -185,17 +217,20 @@ export class Adventure extends VM {
   tick() {
     this.time++
     if(this.speech?.until<=this.time) this.speech=null
-    if(!this.stopped) {
+    if(!this.stopped&&this.time>=this.wake) {
       if(this.pack.version===6) this.execute6()
       else super.tick()
     }
-    for(const t of [...this.tasks]) if(this.tasks.includes(t)) this.runTask(t)
+    for(const t of [...this.tasks]) if(this.tasks.includes(t)&&this.time>=(t.wake??0)) this.runTask(t)
     this.tasks=this.tasks.filter(t=>!t.stopped)
     for(const a of this.actors.values()) if(a.goal) {
       if(a.path) {
         for(let n=0;n<2&&a.path.length;n++) {
           const p=a.path.pop()
-          a.x=p%320;a.y=Math.floor(p/320)
+          const width=this.pack.worlds?.get(a.room)?.width??320
+          const x=p%width,y=Math.floor(p/width)
+          a.direction=x!==a.x?(x<a.x?0:1):(y<a.y?3:2)
+          a.x=x;a.y=y
         }
         if(!a.path.length){delete a.path;delete a.goal}
         continue
@@ -203,6 +238,12 @@ export class Adventure extends VM {
       for(const k of ['x','y']) a[k]+=Math.max(-2,Math.min(2,a.goal[k]-a[k]))
       if(a.x===a.goal.x&&a.y===a.goal.y) delete a.goal
     }
+    const cam=this.camera,actor=this.actors.get(cam.follow)
+    if(actor&&actor.room===this.scene) {
+      this.pan(actor.x)
+      cam.follow=actor.id
+    }
+    this.scroll(cam.x+Math.max(-8,Math.min(8,cam.target-cam.x)))
     return !this.stopped||this.tasks.length>0
   }
   frame() {
@@ -210,13 +251,33 @@ export class Adventure extends VM {
     const pixels=Uint16Array.from(this.pixels,v=>palette[v]??0)
     for(const a of [...this.actors.values()].sort((a,b)=>a.y-b.y)) {
       if(a.room!==this.scene||!a.costume) continue
+      const world=this.pack.worlds?.get(this.scene)
+      let z=a.plane
+      if(z===undefined&&world?.masks.size) {
+        for(const box of this.pack.walk?.get(this.scene)??[]) {
+          const cross=box.map(([x,y],i)=>{
+            const [r,b]=box[(i+1)%4]
+            return (r-x)*(a.y-y)-(b-y)*(a.x-x)
+          })
+          if(cross.every(n=>n>=0)||cross.every(n=>n<=0)) z=box.plane
+        }
+      }
+      const mask=world?.masks.get(z)
+      const paint=(x,y,c)=>{
+        const dx=x-this.camera.x
+        if(!c||dx<0||dx>=320||y<0||y>=200) return
+        if(mask&&(mask[y*(world.width/8)+(x>>3)]&(128>>(x&7)))) return
+        pixels[y*320+dx]=palette[c]
+      }
       const frames=this.pack.costumes.get(a.costume)
       if(frames?.pose) {
-        const anim=a.anim??(a.goal?8:12)
-        for(const {f,x,y,mirror} of frames.pose(anim,Math.floor((this.time-(a.since??0))/4))) {
+        const body=a.anim??((a.goal?8:12)+(a.direction??0))
+        const talk=16+(a.direction??0)
+        const anim=this.speech?.id===a.id&&frames.animations.has(talk)?talk:body
+        for(const {f,x,y,mirror} of frames.pose(anim,Math.floor((this.time-(a.since??0))/4),body)) {
           for(let i=0;i<f.pixels.length;i++) {
             const dx=a.x+(mirror?-1:1)*(x+i%f.width),dy=a.y+y+Math.floor(i/f.width)
-            if(f.pixels[i]&&dx>=0&&dx<320&&dy>=0&&dy<200) pixels[dy*320+dx]=palette[f.pixels[i]]
+            paint(dx,dy,f.pixels[i])
           }
         }
         continue
@@ -225,7 +286,7 @@ export class Adventure extends VM {
       const f=frames[a.goal?Math.floor(this.time/4)%frames.length:0]
       for(let i=0;i<f.pixels.length;i++) {
         const x=a.x+(i%f.width)-Math.floor(f.width/2),y=a.y-f.height+1+Math.floor(i/f.width)
-        if(f.pixels[i]&&x>=0&&x<320&&y>=0&&y<200) pixels[y*320+x]=palette[f.pixels[i]]
+        paint(x,y,f.pixels[i])
       }
     }
     return {width:320,height:200,pixels}
@@ -241,6 +302,7 @@ export class Adventure extends VM {
        !Number.isInteger(s.pc)||s.pc<0||s.pc>v.code.length||!Array.isArray(s.stack)||s.stack.length>1024||
        !s.stack.every(Number.isInteger)||d.actors.length>256||d.owners.length>65536) throw Error('Incompatible save')
     for(const k of ['pc','stopped','scene','current','speech','time','stack']) v[k]=s[k]
+    v.camera=s.camera??v.camera;v.wake=s.wake??0
     v.tasks=s.tasks??[]
     if(!Array.isArray(v.tasks)||v.tasks.length>32||v.tasks.some(t=>t.locals.length!==16||t.stack.length>1024)) throw Error('Bad tasks')
     v.actors=new Map(d.actors)

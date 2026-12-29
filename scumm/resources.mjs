@@ -14,6 +14,17 @@ export function strips(b,w=320,h=200) {
     check(p>=8+w/2&&p<end&&end<=b.length,'Bad strip offset')
     const byte=()=>{check(p<end,'Truncated strip');return b[p++]}
     const codec=byte(),bits=codec%10,family=Math.floor(codec/10)
+    if(codec===2||codec===4) {
+      const palette=codec===4?Array.from({length:byte()},byte):[]
+      for(let i=0;i<h*8;) {
+        const token=byte(),literal=token<palette.length
+        const n=literal?1:token-palette.length+1
+        const value=literal?palette[token]:byte()
+        check(i+n<=8*h,'Strip run overflow')
+        for(let j=0;j<n;j++,i++) pixels[(i%h)*w+x+Math.floor(i/h)]=value
+      }
+      continue
+    }
     const raw=codec===1,vertical=family===1||family===3
     check(raw||([1,2,3,4,6,8,10,12].includes(family)&&bits>=4&&bits<=8),'Unsupported SMAP codec '+codec)
     let color=raw?0:byte(),acc=0,left=0,step=-1,repeat=0
@@ -39,6 +50,24 @@ export function strips(b,w=320,h=200) {
     }
   }
   return pixels
+}
+
+// Each mask column has one bit per pixel, high bit at the left.
+export function plane(b,w,h) {
+  check(w>0&&w<=4096&&!(w%8)&&h>0&&h<=1024&&view(b).getUint32(4)===b.length,'Bad mask dimensions')
+  const pitch=w/8,out=new Uint8Array(pitch*h)
+  for(let col=0;col<pitch;col++) {
+    let p=u(b,8+col*2)
+    if(!p) continue
+    check(p>=8+pitch*2,'Mask offset')
+    for(let y=0;y<h;) {
+      const control=b[p++],n=control&127
+      check(n&&n+y<=h&&p+(control&128?1:n)<=b.length,'Bad mask run')
+      const v=control&128?b[p++]:null
+      for(let j=0;j<n;j++) out[(y++)*pitch+col]=v??b[p++]
+    }
+  }
+  return out
 }
 
 export function limb(width,height,bytes,colors) {
@@ -94,15 +123,17 @@ export function costume(data) {
     }
     if(tracks.length) animations.set(a,tracks)
   }
-  return {animations,pose(id,time) {
+  return {animations,pose(id,time,previous) {
     const tracks=animations.get(id)??animations.values().next().value??[]
+    const layers=new Map((animations.get(previous)??[]).map(t=>[t.l,t]))
+    for(const t of tracks) layers.set(t.l,t)
     let x=0,y=0
     const result=[]
-    for(const {l,seq,once} of tracks) {
+    for(const {l,seq,once} of [...layers.values()].sort((a,b)=>a.l-b.l)) {
       const n=once?Math.min(time,seq.length-1):time%seq.length
       let pic,hidden=false
-      for(let j=0;j<=n;j++) {
-        const cmd=seq[j]&127
+      for(let j=!once&&time>=seq.length?n+1-seq.length:0;j<=n;j++) {
+        const cmd=seq[(j+seq.length)%seq.length]&127
         if(cmd===0x79) hidden=true
         else if(cmd===0x7a) hidden=false
         else if(cmd<0x71) pic=cmd
@@ -145,6 +176,7 @@ function palette(b) {
 export function archive(index,volumes,{version,id,boot=1}={}) {
   check(id&&[5,6].includes(version),'Supply archive id and version')
   const dirs=new Map(),locations=new Map(),resources=new Map(),rooms=new Map(),costumes=new Map()
+  const worlds=new Map()
   let decodedBytes=0
   const programs=new Map(),walk=new Map(),palettes=new Map(),locals=new Map(),entries=new Map()
   for(const [k,b] of chunks(decode(index))) if(['DSCR','DCOS','DSOU','DCHR','DROO'].includes(k)) dirs.set(k,directory(b))
@@ -162,7 +194,11 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
         check(block&&tag(block)==='ROOM'&&!locations.has(r),'Bad room location '+r)
         locations.set(r,{blocks,p})
         let width=320,height=200
-        const local=new Map()
+        const local=new Map(),masks=new Map()
+        function reserve(n) {
+          decodedBytes+=n
+          check(decodedBytes<=64*1024*1024,'Room memory budget')
+        }
         locals.set(r,local)
         function scan(container,depth=0) {
           check(depth<8,'Room nesting')
@@ -170,13 +206,17 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
             if(k==='RMHD'){width=u(b,8);height=u(b,10)}
             if(['RMIM','IM00','PALS','WRAP'].includes(k)) scan(b,depth+1)
             if(k==='SMAP') {
-              decodedBytes+=64000
-              check(decodedBytes<=32*1024*1024,'Room memory budget')
+              reserve(width*height+64000)
               const source=strips(b,width,height)
               const screen=new Uint8Array(64000)
               for(let j=0;j<Math.min(height,200);j++)
                 screen.set(source.subarray(j*width,j*width+Math.min(width,320)),j*320)
               rooms.set(r,screen)
+              worlds.set(r,{width,height,source,masks})
+            }
+            if(/^ZP[0-9A-F]{2}$/.test(k)) {
+              reserve(width*height/8)
+              masks.set(parseInt(k.slice(2),16),plane(b,width,height))
             }
             if(k==='CLUT'||k==='APAL') if(!palettes.has(r)) palettes.set(r,palette(b))
             if(k==='LSCR') local.set(b[8],b.subarray(9))
@@ -187,6 +227,7 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
                 const o=9+20*i
                 if(b[o+17]&128) continue
                 boxes.push(Array.from({length:4},(_,j)=>[s(b,o+j*4),s(b,o+j*4+2)]))
+                boxes.at(-1).plane=b[o+16]&15
               }
               walk.set(r,boxes)
             }
@@ -209,7 +250,7 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
   }
   const resource=resources.get('SCRP:'+boot)
   check(resource,'Missing boot script')
-  return {id,version,resource,rooms,costumes,walk,palettes,programs,entries,locals,resources,boot,
+  return {id,version,resource,worlds,rooms,costumes,walk,palettes,programs,entries,locals,resources,boot,
     palette:palettes.values().next().value??new Uint16Array(256)}
 }
 
