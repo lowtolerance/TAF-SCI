@@ -30,7 +30,8 @@ async function open({ id, cols, rows, saves, destination, display, colors, maxFP
     // A false write accepts one frame and holds TAF's next flush until shown.
     transport.write = ({ cols, rows, ch, fg, bg, at }) => {
       send({ t:'frame', id, cols, rows, ch:Uint32Array.from(ch, c => c ? c.codePointAt(0) : 0), fg, bg, at, ...(raster && {raster}) });
-      raster = undefined;
+      // Keep the last capture through cell-only flushes. Display.close()
+      // explicitly clears it on pause, undersized views and game exit.
       return false;
     };
     session = new TerminalSession(transport);
