@@ -77,6 +77,10 @@ export class VM {
       const op=this.byte(), base=op&127
       if (op===0 || op===160) { this.stopped=true; return false }
       if (op===128) return true
+      if (this.extension?.(op)) {
+        if (this.stopped) return false
+        continue
+      }
       if (op===24) this.jump(true)
       else if ((op&63)===63) this.box(op)
       else if (compare.has(base)) {
