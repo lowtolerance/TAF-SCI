@@ -12,7 +12,7 @@ export function strips(b,w=320,h=200) {
     let p=d(b,8+x/2)
     const end=x+8<w?d(b,12+x/2):b.length
     check(p>=8+w/2&&p<end&&end<=b.length,'Bad strip offset')
-    const byte=()=>{check(p<end,'Truncated strip');return b[p++]}
+    const byte=()=>{check(p<end,'Truncated strip x='+x+' size='+w+'x'+h+' codec='+b[d(b,8+x/2)]);return b[p++]}
     const codec=byte(),bits=codec%10,family=Math.floor(codec/10)
     if([3,7,8,9,10].includes(codec)) {
       let offset=0,pending=0,buffer=0
@@ -88,7 +88,7 @@ export function strips(b,w=320,h=200) {
         else if(family<6){if(read(1)) step=-step;color+=step}
         else {
           const delta=read(3)-4
-          if(delta||family>=10) color+=delta
+          if(delta) color+=delta
           else {repeat=read(8)-1;check(repeat>=0&&i+repeat<h*8,'Bad repeat')}
         }
       }
@@ -129,7 +129,7 @@ export function limb(width,height,bytes,colors) {
 
 export function costume(data) {
   const b=data.subarray(8),base=b[4]===67&&b[5]===79?6:0
-  const count=b[base]+1,format=b[base+1],size=format&1?32:16
+  const count=b[base]+(base===6&&d(b,0)===0?0:1),format=b[base+1],size=format&1?32:16
   check([0x58,0x59,0x60,0x61].includes(format&127),'Unsupported COST format')
   const colors=b.subarray(base+2,base+2+size),table=base+2+size
   function ptr(i) {
@@ -164,7 +164,7 @@ export function costume(data) {
       const start=u(b,p);p+=2
       if(start===65535) continue
       const flags=b[p++],length=(flags&127)+1
-      check(cmds!==null&&cmds+start+length<=b.length,'Bad animation')
+      check(cmds!==null&&cmds+start+length<=b.length,'Bad animation '+[base,cmds,a,l,start,length])
       tracks.push({l,once:!!(flags&128),seq:b.subarray(cmds+start,cmds+start+length)})
     }
     if(tracks.length) animations.set(a,tracks)
@@ -255,7 +255,7 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
       for(const [p,r] of offsets) {
         const block=blocks.get(p)
         check(block&&tag(block)==='ROOM'&&!locations.has(r),'Bad room location '+r)
-        locations.set(r,{blocks,p})
+        locations.set(r,{blocks,p,volume})
         let width=320,height=200
         const local=new Map(),masks=new Map()
         function reserve(n) {
@@ -305,10 +305,14 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
     rows.forEach(([r,off],i)=>{
       if(!r||off===0xffffffff) return
       const loc=locations.get(r),b=loc?.blocks.get(loc.p+off)
-      check(b&&tag(b)===kind,'Missing '+kind+' '+i)
+      if(!b&&loc) throw Error('Directory '+kind+' location '+loc.p+'+'+off+' tag '+tag(loc.volume.subarray(loc.p+off))+' room size '+loc.blocks.get(loc.p).length)
+      check(b&&tag(b)===kind,'Missing '+kind+' '+i+' room '+r+' offset '+off+' actual '+(b?tag(b):'none'))
       resources.set(kind+':'+i,b)
       if(kind==='SCRP') programs.set(i,b.subarray(8))
-      if(kind==='COST') costumes.set(i,costume(b))
+      if(kind==='COST') {
+        try {costumes.set(i,costume(b))}
+        catch(e){throw Error('COST '+i+': '+e.message)}
+      }
     })
   }
   const resource=resources.get('SCRP:'+boot)

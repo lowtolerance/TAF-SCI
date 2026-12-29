@@ -1,3 +1,4 @@
+import {playback,soundAssets} from './audio.mjs'
 import {Bitmap,Column,Text,createElement as h,runView} from '@lowtolerance/taf'
 import {Adventure,room,cel} from './adventure.mjs'
 
@@ -37,27 +38,32 @@ export function harbor() {
 export function adventurePlayer(pack=harbor(),storage=new Map()) {
   return async ui=>{
 
-    let vm=new Adventure(pack),notice=''
-    vm.tick()
-    const render=()=>sceneView(vm,notice)
-    return runView(ui,render,{simulation:{tickRate:60,maxSteps:4,maxFPS:1,
-      update(dt,n,a,ctx){vm.step60();if(vm.clock%2) ctx.invalidate()}},
-      onKey({key},ctx) {
-        if(['escape','esc','f12'].includes(key.name)) return ctx.exit({reason:'left'})
-        const k=key.ch?.toLowerCase()
-        notice=''
-        if(k==='s') {storage.set(pack.id,vm.save());notice='Saved'}
-        if(k==='r') {
-          const saved=storage.get(pack.id)
-          if(saved) vm=Adventure.restore(pack,saved)
-          notice=saved?'Restored':'No save'
-        }
-        if(['left','right','up','down'].includes(key.name)) {
-          const a=vm.actor(pack.ego??1)
-          vm.walk(a,Math.max(0,Math.min((pack.worlds?.get(a.room)?.width??320)-1,a.x+({left:-16,right:16}[key.name]??0))),
-            Math.max(0,Math.min((pack.worlds?.get(a.room)?.height??200)-1,a.y+({up:-10,down:10}[key.name]??0))))
-        }
-      }})
+    const audio=playback(ui.services?.audio)
+    const session={...pack,audio}
+    try {
+      let vm=new Adventure(session),notice=''
+      vm.tick()
+      const render=()=>sceneView(vm,notice)
+      return await runView(ui,render,{simulation:{tickRate:60,maxSteps:4,maxFPS:1,
+        update(dt,n,a,ctx){vm.step60();if(vm.clock%2) ctx.invalidate()}},
+        onKey({key},ctx) {
+          if(['escape','esc'].includes(key.name)&&vm.skipScene()) return
+          if(['escape','esc','f12'].includes(key.name)) return ctx.exit({reason:'left'})
+          const k=key.ch?.toLowerCase()
+          notice=''
+          if(k==='s') {storage.set(pack.id,vm.save());notice='Saved'}
+          if(k==='r') {
+            const saved=storage.get(pack.id)
+            if(saved) {vm=Adventure.restore(session,saved);audio.close()}
+            notice=saved?'Restored':'No save'
+          }
+          if(['left','right','up','down'].includes(key.name)) {
+            const a=vm.actor(pack.ego??1)
+            vm.walk(a,Math.max(0,Math.min((pack.worlds?.get(a.room)?.width??320)-1,a.x+({left:-16,right:16}[key.name]??0))),
+              Math.max(0,Math.min((pack.worlds?.get(a.room)?.height??200)-1,a.y+({up:-10,down:10}[key.name]??0))))
+          }
+        }})
+    } finally { audio.close() }
   }
 }
 export default ui=>adventurePlayer()(ui)
@@ -71,3 +77,9 @@ export function sceneView(vm,notice="") {
         h(Text,{h:1},'Inventory: '+(items.join(', ')||'empty')),
         h(Text,{h:1},notice||'Arrows move   S save   R restore   Esc leave'))
     }
+
+// Install sounds in the host's per-game bank before creating the caller session.
+export function prepareAdventure(pack,skip) {
+  const sounds=soundAssets(pack,skip)
+  return {sounds,player:storage=>adventurePlayer(pack,storage)}
+}

@@ -98,10 +98,12 @@ export class Adventure extends VM {
     return this.actors.get(id)
   }
   load(id) {
-    if(!this.pack.rooms.has(id)) throw Error('Missing room '+id)
+    id=this.roomMap?.[id]??id
+    if(id!==0&&!this.pack.rooms.has(id)) throw Error('Missing room '+id)
     if(this.scene!==id) this.tasks=this.tasks.filter(t=>!t.entry&&!this.pack.locals?.get(t.room)?.has(t.id))
     this.camera={x:0,y:0,target:0,targetY:0,follow:null}
     this.scene=id
+    if(id===0){this.pixels.fill(0);return}
     if(this.pack.entries?.has(id)) this.start(-id,[],false,true)
     this.pixels.set(this.pack.rooms.get(id))
   }
@@ -125,10 +127,115 @@ export class Adventure extends VM {
     }
     this.speech={id,text,start:this.time,until:this.time+Math.max(60,text.length*3)}
   }
+  dimensions={}
+  strings={}
+  cursor=0
+  userput=0
+  cursorCommand(n) {
+    if(n===13) {this.charset=this.byte();return}
+    if(n===14) {
+      this.colors=[]
+      for(let mode=this.byte();mode!==255;mode=this.byte()) {
+        if(this.colors.length>=16) throw Error('Charset color overflow')
+        this.colors.push(this.arg(mode&128))
+      }
+      return
+    }
+    if(n<1||n>8) throw Error('Unsupported cursor command '+n)
+    const k=(n-1)&2?'userput':'cursor'
+    this[k]=n<5?n%2:this[k]+(n%2?1:-1)
+  }
+  skipScene() {
+    const task=this.tasks.findLast(t=>t.skipTarget!==undefined)??this
+    if(task.skipTarget===undefined) return false
+    task.pc=task.skipTarget;task.wake=0;delete task.skipTarget
+    return true
+  }
   extension(op) {
     const byte=flag=>flag?this.read():this.byte()
     const id=()=>byte(op&128)
-    if(op===46) this.delay(this.word()+65536*this.byte())
+    if(op===88) {
+      const mode=this.byte(),task=this.active??this
+      if(mode===0) delete task.skipTarget
+      else if(mode===1&&this.byte()===24) {
+        const offset=this.signed()
+        task.skipTarget=this.pc+offset
+      } else throw Error('Bad override')
+    }
+    else if((op&127)===104) {
+      const [a,i]=this.ref(),n=id()
+      a[i]=Number((this.pack.boot===n&&!this.stopped)||this.tasks.some(t=>!t.stopped&&t.id===n))
+    }
+    else if(op===40||op===168) this.jump((this.read()===0)!==(op===40))
+    else if(op===51) {
+      const mode=this.byte()
+      switch(mode&31){
+        case 1:this.bounds=[this.arg(mode&128),this.arg(mode&64)];break
+        case 3:this.screenRange=[this.arg(mode&128),this.arg(mode&64)];break
+        case 5:case 6:this.shake=(mode&31)===5;break
+        case 10:this.effect=this.arg(mode&128);break
+        default:throw Error('Room operation '+mode)
+      }
+    }
+    else if(op===204){const target=this.byte();this.roomMap??={};for(let r=this.byte();r;r=this.byte()) if(r>=128)this.roomMap[r]=target}
+    else if(op===12) {
+      // Resources are resident for the lifetime of the pack.
+      const mode=this.byte(),sub=mode&63
+      if(sub<1||sub>20) throw Error('Resource command '+sub)
+      if(sub!==17) {
+        const resource=byte(mode&128)
+        if(sub===18) this.charset=resource
+        if(sub===19&&this.charset===resource) this.charset=0
+        if(sub===20) this.arg(mode&64)
+      }
+    }
+    else if(op===39) {
+      const mode=this.byte(),sub=mode&31
+      const dest=sub===4?this.ref():null
+      const key=byte(mode&128)
+      if(sub===1) {
+        const value=[]
+        for(let c=this.byte();c;c=this.byte()) {
+          if(value.length>=4096) throw Error('Long string')
+          value.push(c)
+          if(c===255) {
+            const control=this.byte()
+            value.push(control)
+            if(![1,2,3,8].includes(control)) value.push(this.byte(),this.byte())
+          }
+        }
+        this.strings[key]=[...value,0]
+      } else {
+        const index=byte(mode&64)
+        if(sub===2) this.strings[key]=[...(this.strings[index]??[])]
+        else if(sub===3&&index>=0&&index<this.strings[key]?.length) this.strings[key][index]=byte(mode&32)
+        else if(sub===4) dest[0][dest[1]]=this.strings[key]?.[index]??0
+        else if(sub===5&&index>=0&&index<=4096) this.strings[key]=Array(index).fill(0)
+        else throw Error('Unsupported string operation '+sub)
+      }
+    }
+    else if(op===44) this.cursorCommand(this.byte())
+    else if(op===172) {
+      const [dest,i]=this.ref(),base=this.stack.length
+      for(let mode=this.byte();mode!==255;mode=this.byte()) {
+        const kind=mode&31
+        if(kind===1) this.push(this.arg(mode&128))
+        else if(kind>=2&&kind<=5&&this.stack.length>=base+2) {
+          const right=this.pop()
+          this.push(binary.get(kind+18)(this.pop(),right))
+        } else throw Error('Unsupported expression operation '+kind)
+      }
+      if(this.stack.length!==base+1) throw Error('Invalid expression')
+      dest[i]=this.pop()
+    }
+    else if((op&127)===28||(op&127)===2) {const n=id();this.pack.audio?.play(n,(op&127)===2)}
+    else if((op&127)===60) {const n=id();this.pack.audio?.stop(n)}
+    else if(op===32) this.pack.audio?.stopMusic()
+    else if((op&127)===124) {
+      const [a,i]=this.ref(),sound=id()
+      a[i]=Number(!!this.pack.audio?.running(sound))
+    }
+    else if(op===46) this.delay(this.word()+65536*this.byte())
     else if((op&127)===50) this.pan(this.arg(op&128),true)
     else if((op&127)===18) this.pan(this.arg(op&128))
     else if((op&127)===82) this.camera.follow=id()
@@ -183,6 +290,60 @@ export class Adventure extends VM {
           this.start(id,args,!!(flags&2))
           break
         }
+        case 0x6b:this.cursorCommand(this.byte()-143);break
+        case 0xbc:case 0xc0:{
+          const type=this.byte(),key=this.word()
+          if(type===204){delete this.strings[key];delete this.dimensions[key];break}
+          if(type<199||type>203) throw Error('Unknown array type '+type)
+          const width=this.pop()+1,height=op===192?this.pop()+1:1
+          if(width<1||height<1||width*height>65536) throw Error('Invalid array shape')
+          this.dimensions[key]={type,width,height}
+          this.strings[key]=Array(width*height).fill(0)
+          break
+        }
+        case 6:case 7:case 10:case 11:case 70:case 71:case 74:case 75:{
+          const id=op&1?this.word():this.byte()
+          const value=op>=70?this.pop():null
+          const col=this.pop(),row=op&8?this.pop():0
+          const shape=this.dimensions[id]
+          if(shape&&(col<0||col>=shape.width||row<0||row>=shape.height)) throw Error('Invalid array coordinates')
+          const pos=col+row*(shape?.width??0)
+          if(pos<0||pos>=65536) throw Error('Array bounds '+pos)
+          if(value===null) this.push(this.strings[id]?.[pos]??0)
+          else (this.strings[id]??=[])[pos]=value
+          break
+        }
+        case 0x9c:{
+          const mode=this.byte()
+          if(mode===181) this.effect=this.pop()
+          else if(mode===176||mode===177) this.shake=mode===176
+          else if(mode===172||mode===174) {
+            const end=this.pop(),start=this.pop()
+            if(mode===172) this.bounds=[start,end]
+            else this.screenRange=[start,end]
+          } else throw Error('Unsupported v6 room operation '+mode)
+          break
+        }
+        case 0x9b:{
+          const mode=this.byte()
+          if(mode<100||mode>119||mode===116) throw Error('Resource command '+mode)
+          const id=this.pop()
+          if(mode===117) this.charset=id
+          if(mode===118&&this.charset===id) this.charset=0
+          if(mode===119) this.pop()
+          break
+        }
+        case 0xa4:{const sub=this.byte();if(sub!==205)throw Error("Array command "+sub);const key=this.word(),start=this.pop();if(start<0||start>4096)throw Error("Bad array index");const data=Array(start).fill(0);for(let c=this.byte();c;c=this.byte()){if(data.length>=8192)throw Error("String too long");data.push(c)}this.strings[key]=[...data,0];break}
+        case 0xac:{
+          const n=this.pop()
+          if(n<0||n>32||n>this.stack.length) throw Error('Bad audio command')
+          const args=this.stack.splice(this.stack.length-n,n)
+          this.pack.onSoundCommand?.(args)
+          break
+        }
+        case 0x74:case 0x76:{const n=this.pop();this.pack.audio?.play(n,op===118);break}
+        case 0x75:{const n=this.pop();this.pack.audio?.stop(n);break}
+        case 0x98:{const n=this.pop();this.push(Number(!!this.pack.audio?.running(n)));break}
         case 0x78:case 0x7a:this.pan(this.pop(),op===122);break
         case 0x79:this.camera.follow=this.pop();break
         case 0xa9:{
@@ -223,6 +384,11 @@ export class Adventure extends VM {
         case 0x9d:{
           const sub=this.byte()
           if(sub===197) this.current=this.pop()
+          else if(sub===78) {
+            const count=this.pop()
+            if(count<0||count>8||count>this.stack.length) throw Error('Invalid actor sounds')
+            this.actor(this.current).sounds=this.stack.splice(this.stack.length-count,count)
+          }
           else if(sub===76) {const a=this.actor(this.current);a.costume=this.pop();delete a.limbs}
           else throw Error('Unsupported actor operation '+sub)
           break
@@ -232,7 +398,7 @@ export class Adventure extends VM {
         case 0x84:this.pop();this.take(this.pop());break
         case 0xba:this.talk(this.pop());break
         case 0xbb:this.talk(this.pack.ego??1);break
-        default:throw Error('Unsupported v6 opcode '+op+' at '+(this.pc-1))
+        default:throw Error('Unsupported v6 opcode 0x'+op.toString(16)+' at '+(this.pc-1))
       }
     }
     throw Error('Instruction budget exceeded')
@@ -276,7 +442,11 @@ export class Adventure extends VM {
       const rig=this.pack.costumes.get(a.costume)
       if(a.room!==this.scene||!rig?.advance) continue
       const {anim,body,step}=this.animation(a,rig)
-      rig.advance(a,anim,step,body,event=>this.pack.onCue?.({...event,clock:this.clock}))
+      rig.advance(a,anim,step,body,event=>{
+        const id=a.sounds?.[event.slot]
+        if(id) this.pack.audio?.play(id)
+        this.pack.onCue?.({...event,clock:this.clock})
+      })
     }
     const cam=this.camera,actor=this.actors.get(cam.follow)
     if(actor&&actor.room===this.scene) {
@@ -348,6 +518,15 @@ export class Adventure extends VM {
        !s.stack.every(Number.isInteger)||d.actors.length>256||d.owners.length>65536) throw Error('Incompatible save')
     for(const k of ['pc','stopped','scene','current','speech','time','stack']) v[k]=s[k]
     Object.assign(v.camera,s.camera)
+    for(const key of ['screenRange','shake','bounds']) if(s[key]!==undefined) v[key]=s[key]
+    if(s.skipTarget!==undefined) v.skipTarget=s.skipTarget
+    if(s.roomMap) v.roomMap=s.roomMap
+    if(s.effect!==undefined) v.effect=s.effect
+    if(s.charset!==undefined) v.charset=s.charset
+    if(s.colors) v.colors=s.colors
+    v.dimensions=s.dimensions??{}
+    v.strings=s.strings??{}
+    v.cursor=s.cursor??0;v.userput=s.userput??0
     v.clock=s.clock??s.time*2
     v.wake=s.wake??0
     if(s.clock===undefined) {
