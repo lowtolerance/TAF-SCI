@@ -14,6 +14,52 @@ export function strips(b,w=320,h=200) {
     check(p>=8+w/2&&p<end&&end<=b.length,'Bad strip offset')
     const byte=()=>{check(p<end,'Truncated strip');return b[p++]}
     const codec=byte(),bits=codec%10,family=Math.floor(codec/10)
+    if([3,7,8,9,10].includes(codec)) {
+      let offset=0,pending=0,buffer=0
+      function take(n) {
+        while(pending<n) { buffer|=byte()<<pending;pending+=8 }
+        const value=buffer&((1<<n)-1)
+        buffer>>>=n;pending-=n
+        return value
+      }
+      const horizontal=codec===8||codec===9
+      function emit(value) {
+        check(offset<h*8,'Strip overflow')
+        const dst=horizontal?(offset>>3)*w+x+(offset&7):(offset%h)*w+x+Math.floor(offset/h)
+        if(value===null) check(dst%w!==0,'No preceding pixel')
+        pixels[dst]=value??pixels[dst-1]
+        offset++
+      }
+      let bank=0,delta=-1,color=codec===7?byte():0
+      while(offset<h*8) {
+        if(codec===3) {
+          const op=take(4)
+          if(op<4) {
+            const v=bank+take(4)
+            for(let n=op+2;n;n--) emit(v)
+          } else if(op<8) {
+            for(let n=op-3;n;n--) emit(bank+take(4))
+          } else if(op<12) bank=take(4)*16
+          else throw Error('Reserved palette command')
+        } else if(codec===7) {
+          if(offset&&take(1)) {
+            if(!take(1)) {delta=-delta;color+=delta}
+            else if(!take(1)) color+=delta
+            else {color=take(8);delta=-1}
+          }
+          emit(color)
+        } else if(horizontal) {
+          const token=byte(),value=token&1?byte():undefined
+          for(let n=(token>>1)+1;n;n--) emit(value??byte())
+        } else {
+          const op=byte(),pair=op>=192?byte():0
+          const n=(op<128?op>>4:op&63)||byte()
+          check(n,'Empty EGA run')
+          for(let j=0;j<n;j++) emit(op<128?op&15:op<192?null:j%2?pair&15:pair>>4)
+        }
+      }
+      continue
+    }
     if(codec===2||codec===4) {
       const palette=codec===4?Array.from({length:byte()},byte):[]
       for(let i=0;i<h*8;) {
@@ -25,7 +71,7 @@ export function strips(b,w=320,h=200) {
       }
       continue
     }
-    const raw=codec===1,vertical=family===1||family===3
+    const raw=codec===1||codec===149,vertical=family===1||family===3
     check(raw||([1,2,3,4,6,8,10,12].includes(family)&&bits>=4&&bits<=8),'Unsupported SMAP codec '+codec)
     let color=raw?0:byte(),acc=0,left=0,step=-1,repeat=0
     function read(n) {
@@ -123,22 +169,39 @@ export function costume(data) {
     }
     if(tracks.length) animations.set(a,tracks)
   }
-  return {animations,pose(id,time,previous) {
+  function layersFor(id,previous) {
     const tracks=animations.get(id)??animations.values().next().value??[]
     const layers=new Map((animations.get(previous)??[]).map(t=>[t.l,t]))
     for(const t of tracks) layers.set(t.l,t)
+    return [...layers.values()].sort((a,b)=>a.l-b.l)
+  }
+  return {animations,advance(actor,id,time,previous,emit) {
+    const state=actor.limbs??={}
+    for(const {l,seq,once} of layersFor(id,previous)) {
+      const limb=state[l]??={stopped:false}
+      if(limb.id===id&&limb.time===time) continue
+      limb.id=id;limb.time=time
+      if(once&&time>=seq.length) continue
+      const cmd=seq[time%seq.length]&127
+      if(cmd>=0x71&&cmd<=0x78) emit({actor:actor.id,limb:l,slot:cmd-0x71})
+      if(cmd===0x79) limb.stopped=true
+      if(cmd===0x7a) limb.stopped=false
+      if(cmd===0x7c) actor.animCounter=(actor.animCounter??0)+1
+    }
+  },pose(id,time,previous,state) {
     let x=0,y=0
     const result=[]
-    for(const {l,seq,once} of [...layers.values()].sort((a,b)=>a.l-b.l)) {
+    for(const {l,seq,once} of layersFor(id,previous)) {
       const n=once?Math.min(time,seq.length-1):time%seq.length
       let pic,hidden=false
       for(let j=!once&&time>=seq.length?n+1-seq.length:0;j<=n;j++) {
         const cmd=seq[(j+seq.length)%seq.length]&127
         if(cmd===0x79) hidden=true
         else if(cmd===0x7a) hidden=false
+        else if(cmd===0x7b) pic=undefined
         else if(cmd<0x71) pic=cmd
       }
-      if(hidden||pic===undefined) continue
+      if((state?.[l]?.stopped??hidden)||pic===undefined) continue
       const f=image(l,pic),mirror=!(format&128)&&id%4===0
       result.push({f,x:x+f.x,y:y+f.y,mirror})
       x+=f.dx;y-=f.dy

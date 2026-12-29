@@ -8,28 +8,31 @@ const binary=new Map([[14,(a,b)=>+(a===b)],[15,(a,b)=>+(a!==b)],
   [23,(a,b)=>{if(!b) throw Error('Division by zero');return Math.trunc(a/b)}]])
 
 export class Adventure extends VM {
-  camera={x:0,target:0,follow:null}
+  camera={x:0,y:0,target:0,targetY:0,follow:null}
   wake=0
+  clock=0
   tasks=[]
-  pan(center,snap=false) {
+  pan(center,snap=false,vertical=this.camera.targetY+100) {
     const world=this.pack.worlds?.get(this.scene)
     const max=Math.max(0,(world?.width??320)-320)
     this.camera.follow=null
     this.camera.target=Math.max(0,Math.min(max,Math.floor(center)-160))
-    if(snap) this.scroll(this.camera.target)
+    this.camera.targetY=Math.max(0,Math.min((world?.height??200)-200,Math.floor(vertical)-100))
+    if(snap) this.scroll(this.camera.target,this.camera.targetY)
   }
-  scroll(x) {
+  scroll(x,top=this.camera.y) {
     const w=this.pack.worlds?.get(this.scene)
-    if(!w||x===this.camera.x) return
+    if(!w||(x===this.camera.x&&top===this.camera.y)) return
+    this.camera.y=top
     this.camera.x=x
     for(let y=0;y<Math.min(200,w.height);y++) {
-      const start=y*w.width+x
-      this.pixels.set(w.source.subarray(start,start+320),320*y)
+      const start=(y+top)*w.width+x
+      this.pixels.set(w.source.subarray(start,start+Math.min(320,w.width)),320*y)
     }
   }
   delay(ticks) {
     const task=this.active??this
-    task.wake=this.time+Math.max(1,Math.ceil(ticks/2))
+    task.wake=this.clock+Math.max(1,ticks)
   }
   stack=[]
   start(id,args=[],recursive=false,entry=false) {
@@ -57,6 +60,14 @@ export class Adventure extends VM {
       else super.tick()
       Object.assign(t,{pc:this.pc,current:this.current,locals:[...this.locals],stopped:this.stopped})
     } finally {delete this.active;Object.assign(this,saved)}
+  }
+  chore(a,n) {
+    if(n>=248&&n<=255) {
+      a.direction=n&3
+      if(n>=252) {delete a.goal;delete a.path}
+      delete a.anim
+    } else a.anim=n*4+(a.direction??0)
+    a.since=this.time
   }
   walk(a,x,y) {
     delete a.path
@@ -89,7 +100,7 @@ export class Adventure extends VM {
   load(id) {
     if(!this.pack.rooms.has(id)) throw Error('Missing room '+id)
     if(this.scene!==id) this.tasks=this.tasks.filter(t=>!t.entry&&!this.pack.locals?.get(t.room)?.has(t.id))
-    this.camera={x:0,target:0,follow:null}
+    this.camera={x:0,y:0,target:0,targetY:0,follow:null}
     this.scene=id
     if(this.pack.entries?.has(id)) this.start(-id,[],false,true)
     this.pixels.set(this.pack.rooms.get(id))
@@ -112,7 +123,7 @@ export class Adventure extends VM {
       if(b>126||b<32||text.length>=512) throw Error('Unsupported dialogue')
       text+=String.fromCharCode(b)
     }
-    this.speech={id,text,until:this.time+Math.max(60,text.length*3)}
+    this.speech={id,text,start:this.time,until:this.time+Math.max(60,text.length*3)}
   }
   extension(op) {
     const byte=flag=>flag?this.read():this.byte()
@@ -140,7 +151,7 @@ export class Adventure extends VM {
     } else if((op&63)===45) this.actor(id()||this.globals[1]||1).room=byte(op&64)
     else if((op&63)===17) {
       const a=this.actor(id()||this.globals[1]||1)
-      a.anim=byte(op&64);a.since=this.time
+      this.chore(a,byte(op&64))
     } else return false
     return true
   }
@@ -174,6 +185,18 @@ export class Adventure extends VM {
         }
         case 0x78:case 0x7a:this.pan(this.pop(),op===122);break
         case 0x79:this.camera.follow=this.pop();break
+        case 0xa9:{
+          const kind=this.byte()
+          if(kind===168) {
+            const moving=!!this.actor(this.pop()).goal
+            this.jump(moving)
+            if(moving) return
+          } else if(kind===169||kind===170) {
+            const c=this.camera
+            if(kind===169?this.speech:c.x!==c.target||c.y!==c.targetY) {this.pc-=2;return}
+          } else throw Error('Unsupported wait '+kind)
+          break
+        }
         case 0xb0:case 0xb1:case 0xb2:
           this.delay(this.pop()*[1,60,3600][op-176]);return
         case 0x7c:{
@@ -184,7 +207,7 @@ export class Adventure extends VM {
         }
         case 0x82:{
           const anim=this.pop(),a=this.actor(this.pop())
-          a.anim=anim;a.since=this.time
+          this.chore(a,anim)
           break
         }
         case 0x65:case 0x66:this.stopped=true;return
@@ -200,7 +223,7 @@ export class Adventure extends VM {
         case 0x9d:{
           const sub=this.byte()
           if(sub===197) this.current=this.pop()
-          else if(sub===76) this.actor(this.current).costume=this.pop()
+          else if(sub===76) {const a=this.actor(this.current);a.costume=this.pop();delete a.limbs}
           else throw Error('Unsupported actor operation '+sub)
           break
         }
@@ -215,14 +238,25 @@ export class Adventure extends VM {
     throw Error('Instruction budget exceeded')
   }
   tick() {
-    this.time++
+    this.step60()
+    return this.step60()
+  }
+  step60() {
+    this.clock++
+    const frame=this.clock%2===1
+    if(frame) this.time++
     if(this.speech?.until<=this.time) this.speech=null
-    if(!this.stopped&&this.time>=this.wake) {
+    if(!this.stopped&&(this.wake?this.clock>=this.wake:frame)) {
+      this.wake=0
       if(this.pack.version===6) this.execute6()
       else super.tick()
     }
-    for(const t of [...this.tasks]) if(this.tasks.includes(t)&&this.time>=(t.wake??0)) this.runTask(t)
+    for(const t of [...this.tasks]) if(this.tasks.includes(t)&&(t.wake?this.clock>=t.wake:frame)) {
+      t.wake=0
+      this.runTask(t)
+    }
     this.tasks=this.tasks.filter(t=>!t.stopped)
+    if(!frame) return !this.stopped||this.tasks.length>0
     for(const a of this.actors.values()) if(a.goal) {
       if(a.path) {
         for(let n=0;n<2&&a.path.length;n++) {
@@ -238,13 +272,26 @@ export class Adventure extends VM {
       for(const k of ['x','y']) a[k]+=Math.max(-2,Math.min(2,a.goal[k]-a[k]))
       if(a.x===a.goal.x&&a.y===a.goal.y) delete a.goal
     }
+    for(const a of this.actors.values()) {
+      const rig=this.pack.costumes.get(a.costume)
+      if(a.room!==this.scene||!rig?.advance) continue
+      const {anim,body,step}=this.animation(a,rig)
+      rig.advance(a,anim,step,body,event=>this.pack.onCue?.({...event,clock:this.clock}))
+    }
     const cam=this.camera,actor=this.actors.get(cam.follow)
     if(actor&&actor.room===this.scene) {
-      this.pan(actor.x)
+      this.pan(actor.x,false,actor.y)
       cam.follow=actor.id
     }
-    this.scroll(cam.x+Math.max(-8,Math.min(8,cam.target-cam.x)))
+    this.scroll(cam.x+Math.max(-8,Math.min(8,cam.target-cam.x)),cam.y+Math.max(-8,Math.min(8,cam.targetY-cam.y)))
     return !this.stopped||this.tasks.length>0
+  }
+  animation(a,rig) {
+    const body=a.anim??((a.goal?8:12)+(a.direction??0))
+    const talk=16+(a.direction??0)
+    const speaking=this.speech?.id===a.id&&rig.animations.has(talk)
+    const start=speaking?this.speech.start:a.since
+    return {body,anim:speaking?talk:body,step:Math.max(0,Math.floor((this.time-(start??0))/4))}
   }
   frame() {
     const palette=this.pack.palettes?.get(this.scene)??this.pack.palette
@@ -264,17 +311,15 @@ export class Adventure extends VM {
       }
       const mask=world?.masks.get(z)
       const paint=(x,y,c)=>{
-        const dx=x-this.camera.x
-        if(!c||dx<0||dx>=320||y<0||y>=200) return
+        const dx=x-this.camera.x,dy=y-this.camera.y
+        if(!c||dx<0||dx>=320||dy<0||dy>=200) return
         if(mask&&(mask[y*(world.width/8)+(x>>3)]&(128>>(x&7)))) return
-        pixels[y*320+dx]=palette[c]
+        pixels[dy*320+dx]=palette[c]
       }
       const frames=this.pack.costumes.get(a.costume)
       if(frames?.pose) {
-        const body=a.anim??((a.goal?8:12)+(a.direction??0))
-        const talk=16+(a.direction??0)
-        const anim=this.speech?.id===a.id&&frames.animations.has(talk)?talk:body
-        for(const {f,x,y,mirror} of frames.pose(anim,Math.floor((this.time-(a.since??0))/4),body)) {
+        const {anim,body,step}=this.animation(a,frames)
+        for(const {f,x,y,mirror} of frames.pose(anim,step,body,a.limbs)) {
           for(let i=0;i<f.pixels.length;i++) {
             const dx=a.x+(mirror?-1:1)*(x+i%f.width),dy=a.y+y+Math.floor(i/f.width)
             paint(dx,dy,f.pixels[i])
@@ -302,7 +347,13 @@ export class Adventure extends VM {
        !Number.isInteger(s.pc)||s.pc<0||s.pc>v.code.length||!Array.isArray(s.stack)||s.stack.length>1024||
        !s.stack.every(Number.isInteger)||d.actors.length>256||d.owners.length>65536) throw Error('Incompatible save')
     for(const k of ['pc','stopped','scene','current','speech','time','stack']) v[k]=s[k]
-    v.camera=s.camera??v.camera;v.wake=s.wake??0
+    Object.assign(v.camera,s.camera)
+    v.clock=s.clock??s.time*2
+    v.wake=s.wake??0
+    if(s.clock===undefined) {
+      v.wake*=2
+      for(const t of s.tasks??[]) if(t.wake) t.wake*=2
+    }
     v.tasks=s.tasks??[]
     if(!Array.isArray(v.tasks)||v.tasks.length>32||v.tasks.some(t=>t.locals.length!==16||t.stack.length>1024)) throw Error('Bad tasks')
     v.actors=new Map(d.actors)

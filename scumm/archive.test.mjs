@@ -227,3 +227,76 @@ test('talk track replaces only its own limb and returns to standing',()=>{
   assert.equal(v.frame().pixels[9*320+5],0xf800)
 })
 import {costume as decodeRig} from './resources.mjs'
+
+test('Towns, byte RLE, EGA and raw transparency strip indexes',()=>{
+  const decode=b=>[...room(block('SMAP',long(12),b),8,1)]
+  assert.deepEqual(decode([3,0x28,0x53,0x61]),[37,37,37,37,37,38,38,38])
+  assert.deepEqual(decode([7,12,1,0]),[12,13,13,13,13,13,13,13])
+  for(const codec of [8,9]) assert.deepEqual(decode([codec,2,6,7,11,8]),[6,7,8,8,8,8,8,8])
+  assert.deepEqual(decode([10,0xc4,0x12,0x84]),[1,2,1,2,2,2,2,2])
+  assert.deepEqual(decode([149,1,2,3,4,5,6,7,8]),[1,2,3,4,5,6,7,8])
+  for(const c of [3,7,8,9,10,149]) assert.throws(()=>decode([c]))
+})
+test('vertical pan, follow and world-space foreground mask',()=>{
+  const [idx,disk]=files(),p=archive(idx,[disk],{id:'tall',version:6})
+  const source=new Uint8Array(320*400).fill(1)
+  source.fill(2,320*200)
+  const mask=new Uint8Array(40*400)
+  mask[300*40+1]=128
+  p.worlds.set(1,{width:320,height:400,source,masks:new Map([[1,mask]])})
+  p.costumes.set(1,[{width:2,height:1,pixels:[3,3]}])
+  const v=new Adventure(p)
+  v.load(1);v.stopped=true
+  Object.assign(v.actor(1),{room:1,x:9,y:300,costume:1,plane:1})
+  v.camera.follow=1
+  for(let i=0;i<25;i++) v.tick()
+  assert.equal(v.camera.y,200)
+  assert.deepEqual([...v.frame().pixels.slice(32008,32010)],[0xf800,0x7e0])
+  const w=Adventure.restore(p,v.save())
+  w.pan(160,true,0)
+  assert.equal(w.camera.y,0)
+  assert.equal(w.pixels[0],1)
+})
+test('one tick delays retain phase through save and prevent drift',()=>{
+  const [idx,disk]=files(),p=archive(idx,[disk],{id:'clock',version:6})
+  p.resource=block('SCRP',[...Array(60).fill([0,1,176]).flat(),0,7,66,5,101])
+  let v=new Adventure(p)
+  for(let n=1;n<=60;n++) {
+    v.step60()
+    if(n===17) v=Adventure.restore(p,v.save())
+    assert.equal(v.globals[5],0)
+  }
+  v.step60()
+  assert.equal(v.globals[5],7)
+  assert.equal(v.clock,61)
+})
+test('limb stop persists, restart, hide, counter and cue are draw independent',()=>{
+  const rig=costume(suit()),actor={id:2},events=[]
+  const track=rig.animations.get(0)[0]
+  track.seq=[0,121,0,122,113,124,123]
+  rig.animations.set(1,[{...track,seq:[0]}])
+  function pose(id,t) {
+    rig.advance(actor,id,t,id,e=>events.push(e))
+    return rig.pose(id,t,id,actor.limbs).length
+  }
+  assert.equal(pose(0,1),0)
+  assert.equal(pose(1,0),0)
+  assert.equal(pose(0,3),1)
+  pose(0,4);pose(0,4);pose(0,5)
+  assert.equal(actor.animCounter,1)
+  assert.equal(events.length,1)
+  assert.equal(pose(0,6),0)
+})
+test('camera wait and speech wait suspend only until completion',()=>{
+  const [idx,disk]=files(),p=archive(idx,[disk],{id:'wait',version:6})
+  p.resource=block('SCRP',[0,1,123,1,...le(176),120,169,170,0,4,66,7,169,169,0,9,66,7,101])
+  p.worlds.set(1,{width:336,height:200,source:new Uint8Array(336*200),masks:new Map()})
+  const v=new Adventure(p)
+  v.speech={id:1,text:'wait',until:5}
+  v.tick();v.tick()
+  assert.equal(v.globals[7],0)
+  v.tick()
+  assert.equal(v.globals[7],4)
+  v.tick();v.tick()
+  assert.equal(v.globals[7],9)
+})

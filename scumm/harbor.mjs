@@ -40,8 +40,8 @@ export function adventurePlayer(pack=harbor(),storage=new Map()) {
     let vm=new Adventure(pack),notice=''
     vm.tick()
     const render=()=>sceneView(vm,notice)
-    return runView(ui,render,{simulation:{tickRate:30,maxSteps:2,maxFPS:1,
-      update(dt,n,a,ctx){vm.tick();ctx.invalidate()}},
+    return runView(ui,render,{simulation:{tickRate:60,maxSteps:4,maxFPS:1,
+      update(dt,n,a,ctx){vm.step60();if(vm.clock%2) ctx.invalidate()}},
       onKey({key},ctx) {
         if(['escape','esc','f12'].includes(key.name)) return ctx.exit({reason:'left'})
         const k=key.ch?.toLowerCase()
@@ -55,7 +55,7 @@ export function adventurePlayer(pack=harbor(),storage=new Map()) {
         if(['left','right','up','down'].includes(key.name)) {
           const a=vm.actor(pack.ego??1)
           vm.walk(a,Math.max(0,Math.min((pack.worlds?.get(a.room)?.width??320)-1,a.x+({left:-16,right:16}[key.name]??0))),
-            Math.max(0,Math.min(199,a.y+({up:-10,down:10}[key.name]??0))))
+            Math.max(0,Math.min((pack.worlds?.get(a.room)?.height??200)-1,a.y+({up:-10,down:10}[key.name]??0))))
         }
       }})
   }

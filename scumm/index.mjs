@@ -79,7 +79,7 @@ export class VM {
       if (op===128) return true
       if (this.extension?.(op)) {
         if (this.stopped) return false
-        if ((this.active??this).wake>this.time) return true
+        if ((this.active??this).wake>this.clock) return true
         continue
       }
       if (op===24) this.jump(true)
