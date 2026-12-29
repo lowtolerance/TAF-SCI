@@ -11,7 +11,7 @@ const send = packet => { if (process.connected) process.send(packet, () => {}); 
 const size = ({ cols, rows }) => Number.isInteger(cols) && cols > 0 && cols <= 512 &&
   Number.isInteger(rows) && rows > 0 && rows <= 256;
 
-async function open({ id, cols, rows, saves, destination, display, colors, maxFPS }) {
+async function open({ id, cols, rows, saves, destination, display, colors, maxFPS, rgb565 }) {
   if (callers.has(id)) return;
   let transport, session, reason = 'left';
   try {
@@ -22,15 +22,21 @@ async function open({ id, cols, rows, saves, destination, display, colors, maxFP
     const caps = { encoding: display?.encoding === 'cp437' ? 'cp437' : 'utf8',
       color: classic ? 16 : display?.color ?? 'truecolor', reducedMotion: display?.reducedMotion === true };
     transport = new MemoryTransport({ cols, rows, cells: true, caps });
+    // Keep the matching grid as a fallback. A single receipt covers both
+    // representations, so a blocked board never queues a second pixel stream.
+    let raster;
+    const capture = rgb565 === true && !classic && display?.encoding === 'utf8' &&
+      [256,'truecolor'].includes(display.color) ? frame => { raster = frame; } : undefined;
     // A false write accepts one frame and holds TAF's next flush until shown.
     transport.write = ({ cols, rows, ch, fg, bg, at }) => {
-      send({ t:'frame', id, cols, rows, ch:Uint32Array.from(ch, c => c ? c.codePointAt(0) : 0), fg, bg, at });
+      send({ t:'frame', id, cols, rows, ch:Uint32Array.from(ch, c => c ? c.codePointAt(0) : 0), fg, bg, at, ...(raster && {raster}) });
+      raster = undefined;
       return false;
     };
     session = new TerminalSession(transport);
     callers.set(id, transport);
     const app = createLibrary({ games, saves, destination:destination ?? '/sci/library', fps });
-    await runApp(session, app, { colors:caps.color });
+    await runApp(session, app, { colors:caps.color, capture });
   } catch (error) {
     reason = error instanceof Disconnected ? 'closed' : 'error';
   } finally {

@@ -44,6 +44,7 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
   const cellArea = () => layout(ui.cols, ui.rows - 1);
 
   function release() {
+    ui.services.capture?.(undefined);
     if (active) service.release?.();
     active = area = prepared = undefined;
   }
@@ -64,8 +65,7 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
     return true;
   }
 
-  function bitmap(frame, pointer) {
-    active = 'kitty';
+  function rgbFrame(frame, pointer) {
     const map = pixels(frame, pointer);
     if (!rgb565 || palette !== frame.palette) {
       palette = frame.palette;
@@ -77,6 +77,11 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
       for (let x = 0; x < W; x++) bitmapFrame.pixels[y * W + x] = rgb565[map[row + x]];
     }
     return bitmapFrame;
+  }
+
+  function bitmap(frame, pointer) {
+    active = 'kitty';
+    return rgbFrame(frame, pointer);
   }
 
   function paint(frame, pointer) {
@@ -116,6 +121,7 @@ export function createDisplay(ui, { glyphs, flush = () => ui.flush() } = {}) {
       s.set(x, y, '+', 15, 4);
     }
     hint(s, !!pointer?.on);
+    if (!classic && ui.services.capture) ui.services.capture(rgbFrame(frame, pointer));
     flush();
     return true;
   }
