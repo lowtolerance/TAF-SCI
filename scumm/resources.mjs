@@ -239,9 +239,15 @@ function palette(b) {
 export function archive(index,volumes,{version,id,boot=1}={}) {
   check(id&&[5,6].includes(version),'Supply archive id and version')
   const dirs=new Map(),locations=new Map(),resources=new Map(),rooms=new Map(),costumes=new Map()
-  const worlds=new Map()
+  const objects=new Map(),worlds=new Map()
   let decodedBytes=0
-  const programs=new Map(),walk=new Map(),palettes=new Map(),locals=new Map(),entries=new Map()
+  const programs=new Map(),walk=new Map(),paletteSets=new Map(),palettes=new Map(),locals=new Map(),entries=new Map()
+  const classes=[]
+  for(const [k,b] of chunks(decode(index))) if(k==='DOBJ') {
+    const n=u(b,8)
+    check(10+n*5<=b.length,'Short object table')
+    for(let i=0;i<n;i++) classes.push(d(b,10+n+4*i))
+  }
   for(const [k,b] of chunks(decode(index))) if(['DSCR','DCOS','DSOU','DCHR','DROO'].includes(k)) dirs.set(k,directory(b))
   for(const file of volumes) {
     const bytes=decode(file)
@@ -256,7 +262,13 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
         const block=blocks.get(p)
         check(block&&tag(block)==='ROOM'&&!locations.has(r),'Bad room location '+r)
         locations.set(r,{blocks,p,volume})
-        let width=320,height=200
+        let width=320,height=200,transparent=255
+        const items=new Map()
+        objects.set(r,items)
+        function object(id) {
+          if(!items.has(id)) items.set(id,{images:new Map()})
+          return items.get(id)
+        }
         const local=new Map(),masks=new Map()
         function reserve(n) {
           decodedBytes+=n
@@ -266,6 +278,28 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
         function scan(container,depth=0) {
           check(depth<8,'Room nesting')
           for(const [k,b] of chunks(container,8)) {
+            if(k==='TRNS') transparent=b[8]
+            if(k==='OBCD') {
+              let item
+              for(const [name,c] of chunks(b,8)) {
+                if(name==='CDHD') {
+                  item=object(u(c,8))
+                  if(version===5) Object.assign(item,{x:c[10]*8,y:c[11]*8,w:c[12]*8,h:c[13]*8,walkX:s(c,16),walkY:s(c,18),direction:c[20]})
+                  else Object.assign(item,{x:s(c,10),y:s(c,12),w:u(c,14),h:u(c,16)})
+                }
+                if(item&&name==='VERB') item.verbs=c
+                if(item&&name==='OBNA') item.name=new TextDecoder('latin1').decode(c.subarray(8)).split('\0')[0]
+              }
+            }
+            if(k==='OBIM') {
+              let item
+              for(const [name,c] of chunks(b,8)) {
+                if(name==='IMHD') item=object(u(c,8))
+                if(item&&/^IM[0-9A-F]{2}$/.test(name)) {
+                  for(const [part,img] of chunks(c,8)) if(part==='SMAP') item.images.set(parseInt(name.slice(2),16),img)
+                }
+              }
+            }
             if(k==='RMHD'){width=u(b,8);height=u(b,10)}
             if(['RMIM','IM00','PALS','WRAP'].includes(k)) scan(b,depth+1)
             if(k==='SMAP') {
@@ -281,15 +315,20 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
               reserve(width*height/8)
               masks.set(parseInt(k.slice(2),16),plane(b,width,height))
             }
-            if(k==='CLUT'||k==='APAL') if(!palettes.has(r)) palettes.set(r,palette(b))
+            if(k==='CLUT'||k==='APAL')  {
+              if(!paletteSets.has(r)) paletteSets.set(r,[])
+              paletteSets.get(r).push(palette(b))
+              if(!palettes.has(r)) palettes.set(r,paletteSets.get(r)[0])
+            }
             if(k==='LSCR') local.set(b[8],b.subarray(9))
             if(k==='ENCD'&&b.length>8) entries.set(r,b.subarray(8))
             if(k==='BOXD') {
               const boxes=[]
               for(let i=0;i<b[8];i++) {
-                const o=9+20*i
+                const o=(b.length===10+20*b[8]?10:9)+20*i
                 if(b[o+17]&128) continue
                 boxes.push(Array.from({length:4},(_,j)=>[s(b,o+j*4),s(b,o+j*4+2)]))
+                boxes.at(-1).id=i
                 boxes.at(-1).plane=b[o+16]&15
               }
               walk.set(r,boxes)
@@ -297,6 +336,7 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
           }
         }
         scan(block)
+        for(const item of items.values()) item.transparent=transparent
       }
     }
   }
@@ -317,7 +357,7 @@ export function archive(index,volumes,{version,id,boot=1}={}) {
   }
   const resource=resources.get('SCRP:'+boot)
   check(resource,'Missing boot script')
-  return {id,version,resource,worlds,rooms,costumes,walk,palettes,programs,entries,locals,resources,boot,
+  return {id,version,resource,classes,objects,worlds,rooms,costumes,walk,paletteSets,palettes,programs,entries,locals,resources,boot,
     palette:palettes.values().next().value??new Uint16Array(256)}
 }
 
@@ -342,5 +382,5 @@ export function openGame(files,options) {
     check(parts.has(i),'Missing disk '+i)
     volumes.push(parts.get(i))
   }
-  return archive(parts.get(0),volumes,options)
+  return {...archive(parts.get(0),volumes,options),systemVariables:true}
 }

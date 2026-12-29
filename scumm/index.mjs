@@ -47,8 +47,17 @@ export class VM {
   }
   word() { return this.byte() | this.byte()<<8 }
   signed() { return this.word()<<16>>16 }
-  ref() {
-    const n=this.word()
+  ref(n=this.word()) {
+    if(this.pack?.version===5&&(n&8192)) {
+      const index=this.word()
+      let offset=index&4095
+      if(index&8192) {
+        const [a,i]=this.ref(index&~8192)
+        offset=a[i]
+      }
+      n=(n+offset)&~8192
+      if(n<0||n>65535) throw Error("Invalid variable offset")
+    }
     if (n&32768) return [this.bits,n&32767]
     if (n<8192) return [this.globals,n]
     if (n>=16384 && n<16400) return [this.locals,n-16384]

@@ -67,3 +67,61 @@ test('complete TAF view includes room, dialogue and held item',()=>{
     console.log('layout',w,h,createHash('sha256').update(JSON.stringify(frame)).digest('hex'))
   }
 })
+
+import {gameBitmap} from './harbor.mjs'
+import {route} from './navigation.mjs'
+function scriptVM(version,...code) {
+  return new Adventure({...harbor(),version,resource:Uint8Array.of(83,67,82,80,0,0,0,8+code.length,...code)})
+}
+
+test('v5 print consumes nested strings and retains static menu lines',()=>{
+  const vm=scriptVM(5,0x14,254,0,12,0,30,0,15,255,7,1,0,0,0x14,1,15,79,75,0,0)
+  vm.strings={1:[65,255,7,2,0,0],2:[66,0]}
+  vm.tick()
+  assert.equal(vm.labels[30],'AB')
+  assert.equal(vm.speech.text,'OK')
+  assert.deepEqual(Adventure.restore(vm.pack,vm.save()).labels,vm.labels)
+  const bad=scriptVM(5,0x14,1,15,255,7,1,0,0,0)
+  bad.strings={1:[255,7,1,0,0]}
+  assert.throws(()=>bad.tick(),/Nested message/)
+})
+test('v5 indexed references consume constant and variable offsets',()=>{
+  const vm=scriptVM(5,26,50,32,3,0,77,0,26,54,0,3,0,154,55,0,50,32,54,32,0)
+  vm.tick()
+  assert.equal(vm.globals[53],77)
+  assert.equal(vm.globals[55],77)
+})
+test('v6 comparisons preserve operand order and absent message handlers still consume text',()=>{
+  for(const [op,result] of [[16,0],[17,1],[18,1],[19,0]]) {
+    const vm=scriptVM(6,183,75,65,66,0,0,1,0,2,op,66,60,101)
+    vm.tick()
+    assert.equal(vm.globals[60],result)
+  }
+})
+test('v6 actor defaults retain position and camera follows across rooms',()=>{
+  const vm=scriptVM(6,0,1,157,197,157,83,0,1,121,101)
+  Object.assign(vm.actor(1),{room:1,x:80,y:95,costume:5})
+  vm.tick()
+  assert.deepEqual([vm.scene,vm.actor(1).x,vm.actor(1).y,vm.actor(1).costume],[1,80,95,0])
+})
+test('TAF click excludes letterbox and dispatches the selected verb with room coordinates',()=>{
+  const vm=scriptVM(6,101)
+  vm.pack.programs=new Map([[12,Uint8Array.of(101)]])
+  vm.userput=1
+  vm.globals[32]=12
+  vm.verbs={3:{id:3,mode:1,x:150,y:100,name:'Test'}}
+  vm.camera.x=70
+  const {onPointer}=gameBitmap(vm).props.children({cols:160,rows:60}).props
+  assert.equal(onPointer({action:'click',col:80,row:1}),false)
+  assert.equal(onPointer({action:'click',col:80,row:30}),true)
+  assert.deepEqual(vm.tasks[0].locals.slice(0,3),[1,3,1])
+  assert.equal(vm.globals[20],231)
+  assert.equal(vm.globals[21],102)
+})
+test('narrow sloping walk boxes connect from either vertex ordering',()=>{
+  const boxes=[[[1,1],[6,3],[6,3],[1,1]],[[6,3],[6,3],[12,5],[12,5]]]
+  const path=route(boxes,{x:-1,y:1},{x:12,y:5},{width:16,height:8},true)
+  assert.equal(path[0],92)
+  assert.equal(path.at(-1),17)
+  for(let i=1;i<path.length;i++) assert.ok([1,16].includes(Math.abs(path[i]-path[i-1])))
+})
